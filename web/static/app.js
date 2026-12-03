@@ -1,7 +1,7 @@
 /* GeoSponge 张力地球：前端。
- * 数据：data/live.json（由 python -m geosponge.web build 生成）、data/countries.geojson、data/sites.json
+ * 数据：data/live.json（由 python -m geosponge.web build 生成）、data/countries.geojson、data/places.json
  * 渲染：globe.gl 画地球和国家着色；因素网是自写的 three.js 层：
- *   - 节点 = 每块国土上的全部因素（v0.5 为 44 个）（位置来自 sites.json）
+ *   - 节点 = 每块国土上的全部因素（v0.5 为 44 个），放在与它有关的真实地点（规则和数据来源见 places.json 与 web/tools/build_places.py）
  *   - 管子 = 因素之间的边：颜色 = 源因素的类别，粗细 = 权重
  *   - 弹簧模拟：边越强、节点越活跃，静止长度越短（互相拉近）；节点活跃度把它往外顶，热点处网鼓起来
  *   - 休眠连线越过阈值后接通，带一次闪光和回弹
@@ -44,7 +44,7 @@ const CHOKEPOINTS = [
 ];
 
 const S = {
-  data: null, geo: null, sites: null, target: "T02_conflict_12m", families: new Set(DIM_ORDER),
+  data: null, geo: null, places: null, target: "T02_conflict_12m", families: new Set(DIM_ORDER),
   layers: { fill: true, net: true, events: true, rotate: true, choke: true }, view: { kind: "overview" },
   byIso: new Map(), nodeIdx: new Map(), codes: [], codeIdx: new Map(),
 };
@@ -82,7 +82,7 @@ async function getJSON(url) {
 
 async function main() {
   try {
-    [S.geo, S.sites] = await Promise.all([getJSON("data/countries.geojson"), getJSON("data/sites.json")]);
+    [S.geo, S.places] = await Promise.all([getJSON("data/countries.geojson"), getJSON("data/places.json")]);
   } catch (e) {
     $("#loading-text").textContent = "地图文件载入失败：" + e.message;
     return;
@@ -180,6 +180,29 @@ function buildChokepoints() {
     });
 }
 
+// 因素节点放在哪里：静态规则来自 places.json；冲突、气象、灾害优先用本国最新事件的真实坐标
+const WEATHER = new Set(["natural:TC", "natural:FL", "natural:DR", "natural:WF", "natural:SS"]);
+function placeOf(iso, code) {
+  const P = S.places, c = P.countries[iso], rule = P.rules[code] || { why: "" };
+  const dyn = (test, why) => {
+    const ev = (S.data.events || []).filter((e) => e.iso3 === iso && test(e.family || "")).sort((a, b) => b.impact - a.impact)[0];
+    return ev ? { lat: ev.lat, lng: ev.lon, name: `事件：${ev.title}`, src: { name: `实时事件（${ev.sources || "新闻"}）`, license: "" }, exact: true, why } : null;
+  };
+  let pl = null;
+  if (code === "CON") pl = dyn((f) => f === "violence" || f === "mass_violence", "本国影响最大的暴力事件发生地");
+  else if (code === "CLIM") pl = dyn((f) => WEATHER.has(f), "本国影响最大的气象事件发生地");
+  else if (code === "HAZ") pl = dyn((f) => f.startsWith("natural:"), "本国影响最大的自然灾害发生地");
+  if (pl) return pl;
+  if (!c || !c.nodes[code]) { const x = S.byIso.get(iso); return { lat: x.lat, lng: x.lng, name: x.name, src: P.sources.label, exact: false, why: "位置为示意" }; }
+  const [pi, exact] = c.nodes[code], p = c.places[pi];
+  return { lat: p[0], lng: p[1], name: p[2], src: P.sources[p[3]] || { name: p[3], license: "" }, exact: !!exact, why: rule.why };
+}
+function placeHTML(pl, short) {
+  const src = `${esc(pl.src.name)}${pl.src.license ? `（${esc(pl.src.license)}）` : ""}`;
+  if (!pl.exact) return `<span class="tag subj">位置为示意</span> ${short ? "" : esc(pl.why) + "。暂放在 " + esc(pl.name)}`;
+  return `位置：${esc(pl.name)}${short ? "" : `<br><small>${esc(pl.why)} · 来源 ${src}</small>`}`;
+}
+
 function polygonLabel(f) {
   if (!S.data) return "";
   const c = S.byIso.get(f.properties.iso3);
@@ -265,7 +288,7 @@ const PointShader = {
 const Net = {
   build() {
     const d = S.data, K = S.codes.length;
-    const isos = d.countries.map((c) => c.iso3).filter((iso) => S.sites[iso]);
+    const isos = d.countries.map((c) => c.iso3).filter((iso) => S.places.countries[iso]);
     this.isos = isos;
     const N = isos.length * K;
     this.N = N; this.K = K;
@@ -277,12 +300,17 @@ const Net = {
     S.nodeIdx = new Map();
     const dimOf = S.codes.map((c) => Math.max(0, DIM_ORDER.indexOf(S.nodeMeta.get(c).dimension)));
     this.dimOf = dimOf;
+    this.place = new Array(N);
     isos.forEach((iso, ci) => {
-      const sites = S.sites[iso];
       S.nodeIdx.set(iso, ci * K);
+      // 同一地点的多个因素围成一小圈（约 20 公里），不叠在一点上
+      const seen = new Map();
       for (let k = 0; k < K; k++) {
-        const i = ci * K + k, s = sites[k % sites.length];
-        const v = unitVec(s[0], s[1]);
+        const i = ci * K + k, pl = placeOf(iso, S.codes[k]);
+        this.place[i] = pl;
+        const key = pl.lat.toFixed(2) + "," + pl.lng.toFixed(2), n = seen.get(key) || 0; seen.set(key, n + 1);
+        const r = n === 0 ? 0 : 0.16 * (1 + Math.floor((n - 1) / 7) * 0.9), th = n * 2.39996;
+        const v = unitVec(pl.lat + r * Math.cos(th), pl.lng + r * Math.sin(th) / Math.max(0.2, Math.cos(pl.lat * Math.PI / 180)));
         this.u.set([v.x, v.y, v.z], i * 3);
         this.dim[i] = dimOf[k]; this.country[i] = ci;
         this.phase[i] = (ci * 1.7 + k * 0.13) % (Math.PI * 2);
@@ -768,7 +796,11 @@ const Story = {
     this.active = true; this.t0 = performance.now() / 1000; this.k = 0;
     const c = S.byIso.get(STORY.iso);
     globe.controls().autoRotate = false;
-    globe.pointOfView({ lat: c.lat - 2.5, lng: c.lng, altitude: 0.34 }, 1600);
+    // 镜头对准演示涉及的因素实际所在的地方
+    const codes = ["CLIM", "FOOD", "LOG", "TRD", "FX", "UNR", "DEBT"].map((k) => Net.place[Net.idx(STORY.iso, k)]).filter(Boolean);
+    const lat = codes.reduce((s, p) => s + p.lat, 0) / codes.length, lng = codes.reduce((s, p) => s + p.lng, 0) / codes.length;
+    const span = Math.max(...codes.map((p) => Math.hypot(p.lat - lat, p.lng - lng)));
+    globe.pointOfView({ lat: lat - span * 0.35, lng, altitude: Math.min(0.9, Math.max(0.22, span / 22)) }, 1600);
     $("#story").hidden = false; $("#story-head").textContent = STORY.head; $("#story-steps").innerHTML = "";
     Net.refreshEdgeStyle();
     setTimeout(() => { if (this.active) Net.kick[Net.idx(STORY.iso, "CLIM")] = 1.2; }, 1200);
@@ -958,7 +990,7 @@ function hover(mx, my) {
       const { iso, code } = Net.nodeInfo(i), c = S.byIso.get(iso), m = S.nodeMeta.get(code);
       const x = c && c.x[code] != null ? c.x[code] : null;
       html = `<b>${esc(m.name)}</b> · ${esc(c ? c.name : iso)}<br><span class="mono">活跃度 ${Net.act[i].toFixed(2)}${x != null ? `，压力指数 ${x.toFixed(2)}` : ""}</span><br>
-        <span style="color:var(--ink-2)">${esc(m.dimension)} · 点击看它的连线</span>`;
+        ${placeHTML(Net.place[i], true)}<br><span style="color:var(--ink-2)">${esc(m.dimension)} · 点击看它的连线</span>`;
     }
   }
   if (!html) { tip.hidden = true; document.body.style.cursor = ""; return; }
@@ -1133,6 +1165,7 @@ function nodeHTML(iso, code) {
   let h = `<button class="back" data-go="country|${iso}" type="button">← ${esc(c ? c.name : iso)}</button>
     <h3 style="margin-top:8px"><span style="color:${DIM_COLORS[m.dimension]}">●</span> ${esc(m.name)}</h3>
     <p class="sub">${esc(m.dimension)} · ${esc(c ? c.name : iso)}${x != null ? ` · 压力指数 ${x.toFixed(2)}` : ""}</p>
+    <p class="note">${Net.idx(iso, code) >= 0 ? placeHTML(Net.place[Net.idx(iso, code)]) : ""}</p>
     ${m.definition ? `<p class="note">${esc(m.definition)}${m.positive_means ? `。${esc(m.positive_means)}` : ""}</p>` : ""}
     <p class="note">管子越粗权重越大；<span class="pos">正号</span>表示推高，<span class="neg">负号</span>表示压低。数值是专家初值，尚未回测校准 <span class="tag subj">主观</span></p>
     <h4>它影响谁（${out.length}）</h4>${out.map((e) => row(e, e.t)).join("") || `<p class="note">无</p>`}

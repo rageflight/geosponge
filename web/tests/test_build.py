@@ -67,12 +67,18 @@ def test_build_without_data(tmp_path):
     assert d["events"] == [] and len(d["countries"]) > 150
 
 
-def test_sites_cover_all_countries():
-    sites = json.loads((B.STATIC / "data" / "sites.json").read_text())
+def test_places_cover_all_countries_and_factors():
+    """每个国家、每个因素都要有位置；没有确切地点的要标成示意"""
+    import csv
+    doc = json.loads((B.STATIC / "data" / "places.json").read_text())
     geo = json.loads((B.STATIC / "data" / "countries.geojson").read_text())
     isos = {f["properties"].get("iso3") for f in geo["features"]} - {None, "ATA"}
-    assert isos <= set(sites)
-    # 每个因素都要有自己的位置，不能两个因素叠在同一点上
-    import csv
-    n_nodes = sum(1 for _ in csv.DictReader((B.GEOSPONGE_DIR / "phase1" / "nodes.csv").open(encoding="utf-8-sig"))) if (B.GEOSPONGE_DIR / "phase1" / "nodes.csv").exists() else 44
-    assert all(len(v) >= n_nodes for v in sites.values())
+    assert isos <= set(doc["countries"])
+    nodes = B.GEOSPONGE_DIR / "phase1" / "nodes.csv"
+    if nodes.exists():
+        codes = {r["code"] for r in csv.DictReader(nodes.open(encoding="utf-8-sig"))}
+        assert codes <= set(doc["rules"]), codes - set(doc["rules"])
+    for c in doc["countries"].values():
+        for pi, exact in c["nodes"].values():
+            lat, lng, name, src = c["places"][pi]
+            assert -90 <= lat <= 90 and -180 <= lng <= 180 and src in doc["sources"]
