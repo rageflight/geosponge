@@ -172,27 +172,35 @@ function applyFill() {
 
 // ------------------------------------------------------------------ 管状因素网
 const TubeShader = {
+  // 每条边是一个实例：模板是一条沿 t∈[0,1] 的细长三角带，曲线在着色器里算（平滑的拱形），CPU 每帧只更新两个端点
   vertex: `
-    attribute vec3 aA; attribute vec3 aB; attribute float aSide; attribute float aEnd;
-    attribute vec3 aColor; attribute float aWidth; attribute float aAlpha;
-    attribute float aT0; attribute float aT1; attribute float aPulse; attribute float aPhase;
-    uniform vec2 uRes; uniform float uMinPx; uniform float uMaxPx; uniform float uAlphaMul; uniform float uTime;
+    attribute float aT; attribute float aSide;
+    attribute vec3 iA; attribute vec3 iB; attribute vec3 iColor;
+    attribute float iWidth; attribute float iAlpha; attribute float iPulse; attribute float iPhase; attribute float iLift;
+    uniform vec2 uRes; uniform float uMinPx; uniform float uMaxPx; uniform float uTime; uniform float uLiftMax; uniform float uDT;
     varying float vAcross; varying vec3 vColor; varying float vAlpha; varying float vT; varying float vPulse; varying float vHead;
+    vec3 curve(float t) {
+      vec3 p = mix(iA, iB, t);
+      float lift = min(uLiftMax, iLift * length(iB - iA));
+      return normalize(p) * (mix(length(iA), length(iB), t) + lift * sin(3.14159265 * t));
+    }
+    vec2 toScreen(vec4 c) { return c.xy / c.w * uRes * 0.5; }
     void main() {
-      vec4 ca = projectionMatrix * modelViewMatrix * vec4(aA, 1.0);
-      vec4 cb = projectionMatrix * modelViewMatrix * vec4(aB, 1.0);
-      vec2 sa = ca.xy / ca.w * uRes * 0.5, sb = cb.xy / cb.w * uRes * 0.5;
-      vec2 dir = sb - sa; float L = length(dir); dir = L > 1e-4 ? dir / L : vec2(1.0, 0.0);
+      mat4 m = projectionMatrix * modelViewMatrix;
+      vec4 c = m * vec4(curve(aT), 1.0);
+      vec2 s0 = toScreen(m * vec4(curve(max(aT - uDT, 0.0)), 1.0));
+      vec2 s1 = toScreen(m * vec4(curve(min(aT + uDT, 1.0)), 1.0));
+      vec2 dir = s1 - s0; float L = length(dir); dir = L > 1e-5 ? dir / L : vec2(1.0, 0.0);
       vec2 n = vec2(-dir.y, dir.x);
-      vec4 c = mix(ca, cb, aEnd);
-      float px = aWidth * projectionMatrix[1][1] * uRes.y * 0.5 / c.w;
+      float taper = mix(0.65, 1.0, sin(3.14159265 * aT));      // 两端略细，像血管汇入节点
+      float px = iWidth * taper * projectionMatrix[1][1] * uRes.y * 0.5 / c.w;
       float fade = clamp(px / uMinPx, 0.0, 1.0);
       px = clamp(px, uMinPx, uMaxPx);
       c.xy += n * aSide * px * 0.5 / (uRes * 0.5) * c.w;
-      gl_Position = c;
-      vAcross = aSide; vColor = aColor; vAlpha = aAlpha * uAlphaMul * (0.35 + 0.65 * fade);
-      vT = mix(aT0, aT1, aEnd); vPulse = aPulse;
-      vHead = fract(aPhase + uTime * (0.25 + 0.35 * aPulse));   // 冲击沿管子从源因素流向目标因素
+      gl_Position = iWidth > 0.0 ? c : vec4(2.0, 2.0, 2.0, 1.0);
+      vAcross = aSide; vColor = iColor; vAlpha = iAlpha * (0.35 + 0.65 * fade);
+      vT = aT; vPulse = iPulse;
+      vHead = fract(iPhase + uTime * (0.25 + 0.35 * iPulse));   // 冲击沿管子从源因素流向目标因素
     }`,
   fragment: `
     varying float vAcross; varying vec3 vColor; varying float vAlpha; varying float vT; varying float vPulse; varying float vHead;
@@ -367,54 +375,50 @@ const Net = {
         for (const iso of this.isos) add(this.idx(iso, r.src), this.idx(iso, r.tgt), r.w, "dormant", { key: `${r.id}|${iso}`, rule: r });
       }
     }
-    // 长边分段画成弧
-    let segs = 0;
+    // 短边（国内）用细分 10 段的模板，长边（跨国）用 36 段
+    const counts = [0, 0];
     for (const e of E) {
       const ax = this.anchor, i = e.i * 3, j = e.j * 3;
       const dx = ax[i] - ax[j], dy = ax[i + 1] - ax[j + 1], dz = ax[i + 2] - ax[j + 2];
       e.len0 = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      e.nseg = e.len0 > 9 ? (e.len0 > 40 ? 6 : 3) : 1;
-      e.seg0 = segs; segs += e.nseg;
+      e.mesh = e.len0 > 9 ? 1 : 0;
+      e.inst = counts[e.mesh]++;
       e.dimIdx = this.dim[e.i];
     }
-    this.E = E; this.nSeg = segs;
+    this.E = E; this.counts = counts;
   },
 
   buildMeshes() {
-    const S4 = this.nSeg * 4;
-    const g = new THREE.BufferGeometry();
-    this.aA = new Float32Array(S4 * 3); this.aB = new Float32Array(S4 * 3);
-    const side = new Float32Array(S4), end = new Float32Array(S4);
-    this.aColor = new Float32Array(S4 * 3); this.aWidth = new Float32Array(S4); this.aAlpha = new Float32Array(S4);
-    const t0 = new Float32Array(S4), t1 = new Float32Array(S4), phase = new Float32Array(S4);
-    this.aPulse = new Float32Array(S4);
-    for (const e of this.E) {
-      const ph = Math.random();
-      for (let s = 0; s < e.nseg; s++) {
-        const v = (e.seg0 + s) * 4;
-        for (let q = 0; q < 4; q++) { t0[v + q] = s / e.nseg; t1[v + q] = (s + 1) / e.nseg; phase[v + q] = ph; }
-      }
-    }
-    const index = new Uint32Array(this.nSeg * 6);
-    for (let s = 0; s < this.nSeg; s++) {
-      const v = s * 4;
-      side.set([-1, 1, -1, 1], v); end.set([0, 0, 1, 1], v);
-      index.set([v, v + 1, v + 2, v + 1, v + 3, v + 2], s * 6);
-    }
-    const attr = (a, n) => new THREE.BufferAttribute(a, n);
-    g.setAttribute("position", attr(new Float32Array(S4 * 3), 3));
-    g.setAttribute("aA", attr(this.aA, 3)); g.setAttribute("aB", attr(this.aB, 3));
-    g.setAttribute("aSide", attr(side, 1)); g.setAttribute("aEnd", attr(end, 1));
-    g.setAttribute("aColor", attr(this.aColor, 3)); g.setAttribute("aWidth", attr(this.aWidth, 1)); g.setAttribute("aAlpha", attr(this.aAlpha, 1));
-    g.setAttribute("aT0", attr(t0, 1)); g.setAttribute("aT1", attr(t1, 1)); g.setAttribute("aPhase", attr(phase, 1));
-    g.setAttribute("aPulse", attr(this.aPulse, 1));
-    g.setIndex(new THREE.BufferAttribute(index, 1));
-    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), R * 3);
     this.tubeMat = new THREE.ShaderMaterial({
       vertexShader: TubeShader.vertex, fragmentShader: TubeShader.fragment, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      uniforms: { uRes: { value: new THREE.Vector2(innerWidth, innerHeight) }, uMinPx: { value: 0.9 }, uMaxPx: { value: 7 }, uAlphaMul: { value: 1 }, uTime: { value: 0 } },
+      uniforms: { uRes: { value: new THREE.Vector2(innerWidth, innerHeight) }, uMinPx: { value: 0.9 }, uMaxPx: { value: 7 },
+                  uTime: { value: 0 }, uLiftMax: { value: 0.22 * R }, uDT: { value: 0.02 } },
     });
-    this.tubes = new THREE.Mesh(g, this.tubeMat); this.tubes.frustumCulled = false; this.tubes.renderOrder = 2;
+    this.tubeSets = [10, 36].map((K, mi) => {
+      const n = this.counts[mi];
+      const g = new THREE.InstancedBufferGeometry();
+      const tArr = new Float32Array(K * 2), side = new Float32Array(K * 2), idx = [];
+      for (let k = 0; k < K; k++) { tArr[k * 2] = tArr[k * 2 + 1] = k / (K - 1); side[k * 2] = -1; side[k * 2 + 1] = 1; }
+      for (let k = 0; k < K - 1; k++) { const v = k * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+      g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(K * 2 * 3), 3));
+      g.setAttribute("aT", new THREE.BufferAttribute(tArr, 1));
+      g.setAttribute("aSide", new THREE.BufferAttribute(side, 1));
+      g.setIndex(idx);
+      const ia = (arr, sz) => { const a = new THREE.InstancedBufferAttribute(arr, sz); a.setUsage(THREE.DynamicDrawUsage); return a; };
+      const set = { K, n, g, iA: new Float32Array(n * 3), iB: new Float32Array(n * 3), iColor: new Float32Array(n * 3),
+        iWidth: new Float32Array(n), iAlpha: new Float32Array(n), iPulse: new Float32Array(n), iPhase: new Float32Array(n), iLift: new Float32Array(n) };
+      for (const k of ["iA", "iB", "iColor"]) g.setAttribute(k, ia(set[k], 3));
+      for (const k of ["iWidth", "iAlpha", "iPulse", "iPhase", "iLift"]) g.setAttribute(k, ia(set[k], 1));
+      g.instanceCount = n;
+      set.mesh = new THREE.Mesh(g, this.tubeMat); set.mesh.frustumCulled = false; set.mesh.renderOrder = 2;
+      return set;
+    });
+    for (const e of this.E) {
+      const ts = this.tubeSets[e.mesh];
+      ts.iPhase[e.inst] = Math.random();
+      ts.iLift[e.inst] = e.mesh ? 0.16 : (e.kind === "fcm" ? 0.22 : 0.12);   // 国内的管子也微微拱起
+    }
+    for (const ts of this.tubeSets) ts.g.attributes.iPhase.needsUpdate = ts.g.attributes.iLift.needsUpdate = true;
 
     const pg = new THREE.BufferGeometry();
     this.pColor = new Float32Array(this.N * 3); this.pSize = new Float32Array(this.N); this.pAlpha = new Float32Array(this.N);
@@ -426,7 +430,7 @@ const Net = {
       transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uScale: { value: 300 } } });
     this.points = new THREE.Points(pg, this.pointMat); this.points.frustumCulled = false; this.points.renderOrder = 3;
 
-    this.group = new THREE.Group(); this.group.add(this.tubes); this.group.add(this.points);
+    this.group = new THREE.Group(); for (const ts of this.tubeSets) this.group.add(ts.mesh); this.group.add(this.points);
     globe.scene().add(this.group);
     this.refreshEdgeStyle();
   },
@@ -478,16 +482,14 @@ const Net = {
         if (cs <= now) { width = Math.max(width, 0.25 + 0.6 * aw) * 1.6; alpha = 1; pulse = 1; col.lerp(new THREE.Color("#ffffff"), 0.35); }
         else alpha *= 0.3;
       } else if (this.cascade) alpha *= 0.25;
-      for (let s = 0; s < e.nseg; s++) {
-        const v = (e.seg0 + s) * 4;
-        for (let q = 0; q < 4; q++) {
-          this.aColor[(v + q) * 3] = col.r; this.aColor[(v + q) * 3 + 1] = col.g; this.aColor[(v + q) * 3 + 2] = col.b;
-          this.aWidth[v + q] = width; this.aAlpha[v + q] = Math.min(1, alpha); this.aPulse[v + q] = pulse;
-        }
-      }
+      const ts = this.tubeSets[e.mesh], k = e.inst;
+      ts.iColor[k * 3] = col.r; ts.iColor[k * 3 + 1] = col.g; ts.iColor[k * 3 + 2] = col.b;
+      ts.iWidth[k] = width; ts.iAlpha[k] = Math.min(1, alpha); ts.iPulse[k] = pulse;
     }
-    const g = this.tubes.geometry;
-    g.attributes.aColor.needsUpdate = g.attributes.aWidth.needsUpdate = g.attributes.aAlpha.needsUpdate = g.attributes.aPulse.needsUpdate = true;
+    for (const ts of this.tubeSets) {
+      const a = ts.g.attributes;
+      a.iColor.needsUpdate = a.iWidth.needsUpdate = a.iAlpha.needsUpdate = a.iPulse.needsUpdate = true;
+    }
     for (let i = 0; i < this.N; i++) {
       const c = dimCol[this.dim[i]], on = famOn[this.dim[i]] && S.layers.net;
       this.pColor.set([c.r, c.g, c.b], i * 3);
@@ -548,39 +550,15 @@ const Net = {
   },
 
   writeTubes() {
-    const P = this.P, aA = this.aA, aB = this.aB;
-    const a = this.tmpA, b = this.tmpB, m = this.mid;
+    const P = this.P;
     for (const e of this.E) {
-      if (this.aWidth[e.seg0 * 4] === 0) continue;
+      const ts = this.tubeSets[e.mesh], k = e.inst * 3;
+      if (ts.iWidth[e.inst] === 0) continue;
       const i = e.i * 3, j = e.j * 3;
-      if (e.nseg === 1) {
-        const v = e.seg0 * 4;
-        for (let q = 0; q < 4; q++) {
-          aA[(v + q) * 3] = P[i]; aA[(v + q) * 3 + 1] = P[i + 1]; aA[(v + q) * 3 + 2] = P[i + 2];
-          aB[(v + q) * 3] = P[j]; aB[(v + q) * 3 + 1] = P[j + 1]; aB[(v + q) * 3 + 2] = P[j + 2];
-        }
-        continue;
-      }
-      // 弧：在两端方向之间插值，半径抬高
-      a.set(P[i], P[i + 1], P[i + 2]); b.set(P[j], P[j + 1], P[j + 2]);
-      const ra = a.length(), rb = b.length(), chord = a.distanceTo(b);
-      const lift = Math.min(0.22 * R, 0.16 * chord);
-      let px = a.x, py = a.y, pz = a.z;
-      for (let s = 1; s <= e.nseg; s++) {
-        const t = s / e.nseg;
-        m.copy(a).multiplyScalar(1 - t).addScaledVector(b, t);
-        const r = ra + (rb - ra) * t + lift * Math.sin(Math.PI * t);
-        m.setLength(r);
-        const v = (e.seg0 + s - 1) * 4;
-        for (let q = 0; q < 4; q++) {
-          aA[(v + q) * 3] = px; aA[(v + q) * 3 + 1] = py; aA[(v + q) * 3 + 2] = pz;
-          aB[(v + q) * 3] = m.x; aB[(v + q) * 3 + 1] = m.y; aB[(v + q) * 3 + 2] = m.z;
-        }
-        px = m.x; py = m.y; pz = m.z;
-      }
+      ts.iA[k] = P[i]; ts.iA[k + 1] = P[i + 1]; ts.iA[k + 2] = P[i + 2];
+      ts.iB[k] = P[j]; ts.iB[k + 1] = P[j + 1]; ts.iB[k + 2] = P[j + 2];
     }
-    const g = this.tubes.geometry;
-    g.attributes.aA.needsUpdate = g.attributes.aB.needsUpdate = true;
+    for (const ts of this.tubeSets) ts.g.attributes.iA.needsUpdate = ts.g.attributes.iB.needsUpdate = true;
   },
 
   // 屏幕上离鼠标最近的节点
