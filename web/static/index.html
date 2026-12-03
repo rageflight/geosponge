@@ -39,15 +39,17 @@
       <label><input id="t-fill" type="checkbox" checked> 地面着色</label>
       <label><input id="t-net" type="checkbox" checked> 因素网</label>
       <label><input id="t-events" type="checkbox" checked> 事件</label>
+      <label><input id="t-choke" type="checkbox" checked> 航运要道</label>
       <label><input id="t-rotate" type="checkbox" checked> 自动旋转</label>
     </section>
     <details class="howto">
       <summary>怎么看这张图</summary>
       <ul>
         <li><b>地面颜色</b>是统计模型算出的冲突概率，用 1989 年以来的真实冲突数据回测过。</li>
-        <li><b>血管一样的网</b>是 42 个因素。每块国土上都铺着这些因素的节点，按权重相互牵拉。某个地区越紧张，网就在那里鼓得越高，起伏也越快。</li>
+        <li><b>血管一样的网</b>是 44 个因素（含新增的运输物流、汇率与货币）。每块国土上都铺着这些因素的节点，按权重相互牵拉。某个地区越紧张，网就在那里鼓得越高，起伏也越快。</li>
         <li><b>发亮的连线</b>是平时休眠、越过阈值后才接通的因素关系，比如盟友卷入战争时把本国也拖进去。</li>
         <li><b>光点和波纹</b>是抓取到的实时事件，越大越重要。</li>
+        <li><b>菱形标记</b>是全球航运要道（海峡、运河），运输类冲击会经过这里。</li>
         <li>滚轮或双指缩放。拉近会显示每个节点是什么因素，点国家看详情。</li>
       </ul>
       <p class="tags"><span class="tag fact">事实</span>有记录可查 <span class="tag infer">模型推断</span>模型算出 <span class="tag subj">主观</span>专家判断，未经检验</p>

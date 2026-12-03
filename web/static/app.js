@@ -1,7 +1,7 @@
 /* GeoSponge 张力地球：前端。
  * 数据：data/live.json（由 python -m geosponge.web build 生成）、data/countries.geojson、data/sites.json
  * 渲染：globe.gl 画地球和国家着色；因素网是自写的 three.js 层：
- *   - 节点 = 每块国土上的 42 个因素（位置来自 sites.json）
+ *   - 节点 = 每块国土上的全部因素（v0.5 为 44 个）（位置来自 sites.json）
  *   - 管子 = 因素之间的边：颜色 = 源因素的类别，粗细 = 权重
  *   - 弹簧模拟：边越强、节点越活跃，静止长度越短（互相拉近）；节点活跃度把它往外顶，热点处网鼓起来
  *   - 休眠连线越过阈值后接通，带一次闪光和回弹
@@ -28,9 +28,24 @@ const FAMILY_COLORS = {
 const R = 100;            // globe.gl 的地球半径（场景单位）
 const BASE_H = 0.010;     // 节点基础高度（相对半径）
 
+// 全球航运要道（事实：地理位置与通航作用）。将来「运输」类因素会挂到这些锚点上。
+const CHOKEPOINTS = [
+  { name: "霍尔木兹海峡", lat: 26.57, lng: 56.25, role: "波斯湾石油和 LNG 出海的唯一海路" },
+  { name: "马六甲海峡", lat: 2.5, lng: 101.2, role: "印度洋到东亚的主航道，中东原油东运必经" },
+  { name: "曼德海峡", lat: 12.6, lng: 43.35, role: "红海南口，欧亚航线经苏伊士必经" },
+  { name: "苏伊士运河", lat: 30.6, lng: 32.33, role: "连接地中海与红海" },
+  { name: "土耳其海峡", lat: 41.12, lng: 29.07, role: "黑海唯一出海口，黑海粮食和油品外运" },
+  { name: "巴拿马运河", lat: 9.08, lng: -79.68, role: "连接大西洋与太平洋，受旱季水位限制" },
+  { name: "台湾海峡", lat: 24.5, lng: 119.5, role: "东北亚与东南亚之间的繁忙航道" },
+  { name: "直布罗陀海峡", lat: 35.95, lng: -5.6, role: "地中海西口" },
+  { name: "好望角", lat: -34.36, lng: 18.47, role: "红海或苏伊士受阻时的绕行航线" },
+  { name: "丹麦海峡群", lat: 55.6, lng: 12.7, role: "波罗的海出海口" },
+  { name: "多佛尔海峡", lat: 51.0, lng: 1.5, role: "全球最繁忙的海峡之一" },
+];
+
 const S = {
   data: null, geo: null, sites: null, target: "T02_conflict_12m", families: new Set(DIM_ORDER),
-  layers: { fill: true, net: true, events: true, rotate: true }, view: { kind: "overview" },
+  layers: { fill: true, net: true, events: true, rotate: true, choke: true }, view: { kind: "overview" },
   byIso: new Map(), nodeIdx: new Map(), codes: [], codeIdx: new Map(),
 };
 
@@ -89,6 +104,7 @@ async function main() {
   buildUI();
   Net.build();
   Events.build();
+  buildChokepoints();
   applyFill();
   renderDetail();
   $("#loading").hidden = true;
@@ -149,6 +165,18 @@ function initGlobe() {
   ctl.autoRotate = true; ctl.autoRotateSpeed = 0.22; ctl.minDistance = R * 1.06; ctl.maxDistance = R * 6;
   ctl.addEventListener("start", () => { if (S.layers.rotate) { S.layers.rotate = false; $("#t-rotate").checked = false; ctl.autoRotate = false; } });
   window.addEventListener("resize", () => globe.width(window.innerWidth).height(window.innerHeight));
+}
+
+function buildChokepoints() {
+  globe.htmlElementsData(S.layers.choke ? CHOKEPOINTS : [])
+    .htmlLat((d) => d.lat).htmlLng((d) => d.lng).htmlAltitude(0.012)
+    .htmlElement((d) => {
+      const el = document.createElement("div");
+      el.className = "choke";
+      el.innerHTML = `<i></i><span>${esc(d.name)}</span>`;
+      el.title = `${d.name}：${d.role}（事实）`;
+      return el;
+    });
 }
 
 function polygonLabel(f) {
@@ -466,6 +494,15 @@ const Net = {
         width = on ? 0.35 + 1.2 * aw : 0; alpha = on ? 0.95 : 0;
       }
       if (e.len0 > 40 && e.kind !== "dormant") alpha *= 0.35 + 0.65 * far;   // 拉近时跨洋长弧会擦过镜头，减淡
+      e._w = width; e._a = alpha;
+    }
+    // 远看只留主干：跨国连线里按 粗细×亮度 排名，前 220 条保留，其余随距离淡出
+    const cross = this.E.filter((e) => e.mesh === 1 && e.kind !== "dormant" && e._w > 0).map((e) => e._w * e._a).sort((a, b) => b - a);
+    const thr = cross.length > 220 ? cross[219] : 0;
+    for (const e of this.E) {
+      let width = e._w, alpha = e._a;
+      const aw = Math.abs(e.w), actS = this.act[e.i];
+      if (e.mesh === 1 && e.kind !== "dormant" && width * alpha < thr) alpha *= 1 - 0.9 * far;
       if (!famOn[e.dimIdx] && e.kind !== "dormant") { width = 0; alpha = 0; }
       if (!S.layers.net) { width = 0; alpha = 0; }
       if (selCi >= 0 && e.kind !== "dormant") {
@@ -691,6 +728,7 @@ function loop(now) {
   if (Events.mat) Events.mat.uniforms.uScale.value = scale * 0.8;
   Net.step(t, dt);
   updateLabels(alt);
+  document.body.classList.toggle("globe-far", alt > 1.4);   // 远看时要道只留菱形，不写名字
   requestAnimationFrame(loop);
 }
 
@@ -712,16 +750,24 @@ function updateLabels(alt) {
     if (iso) S.codes.forEach((code, k) => { const sp = document.createElement("span"); sp.textContent = S.nodeMeta.get(code).name; labelBox.appendChild(sp); labelEls.push(sp); });
   }
   if (!iso) return;
+  // 标签去重叠：按节点活跃度从高到低摆放，和已摆好的标签相撞就不显示
   const base = S.nodeIdx.get(iso), cam = globe.camera(), v = new THREE.Vector3();
-  labelEls.forEach((sp, k) => {
-    const i = base + k;
+  const order = labelEls.map((_, k) => k).sort((a, b) => Net.act[base + b] - Net.act[base + a]);
+  const placed = [];
+  for (const k of order) {
+    const sp = labelEls[k], i = base + k;
     const on = S.families.has(DIM_ORDER[Net.dim[i]]);
     v.set(Net.P[i * 3], Net.P[i * 3 + 1], Net.P[i * 3 + 2]);
     const front = v.dot(cam.position) / v.length() > R * 0.95;
-    if (!on || !front) { sp.style.display = "none"; return; }
+    if (!on || !front) { sp.style.display = "none"; continue; }
     v.project(cam);
-    sp.style.display = ""; sp.style.left = ((v.x + 1) / 2 * innerWidth) + "px"; sp.style.top = ((1 - v.y) / 2 * innerHeight) + "px";
-  });
+    const x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight;
+    const w = sp.textContent.length * 11 + 6, h = 15, bx = x - w / 2, by = y - h * 1.3;
+    if (placed.some((b) => bx < b[0] + b[2] && b[0] < bx + w && by < b[1] + b[3] && b[1] < by + h)) { sp.style.display = "none"; continue; }
+    placed.push([bx, by, w, h]);
+    sp.style.display = ""; sp.style.left = x + "px"; sp.style.top = y + "px";
+    sp.style.color = DIM_COLORS[DIM_ORDER[Net.dim[i]]];
+  }
 }
 
 const tip = $("#tooltip");
@@ -744,7 +790,7 @@ function hover(mx, my) {
     if (i >= 0) {
       const { iso, code } = Net.nodeInfo(i), c = S.byIso.get(iso), m = S.nodeMeta.get(code);
       const x = c && c.x[code] != null ? c.x[code] : null;
-      html = `<b>${esc(m.name)}</b> · ${esc(c ? c.name : iso)}<br><span class="mono">活跃度 ${Net.act[i].toFixed(2)}${x != null ? `，状态值 ${x.toFixed(2)}` : ""}</span><br>
+      html = `<b>${esc(m.name)}</b> · ${esc(c ? c.name : iso)}<br><span class="mono">活跃度 ${Net.act[i].toFixed(2)}${x != null ? `，压力指数 ${x.toFixed(2)}` : ""}</span><br>
         <span style="color:var(--ink-2)">${esc(m.dimension)} · 点击看它的连线</span>`;
     }
   }
@@ -788,6 +834,7 @@ function buildUI() {
   bind("#t-fill", "fill", applyFill);
   bind("#t-net", "net", () => Net.refreshEdgeStyle());
   bind("#t-events", "events", () => Events.applyVisibility());
+  bind("#t-choke", "choke", buildChokepoints);
   bind("#t-rotate", "rotate", () => { globe.controls().autoRotate = S.layers.rotate; });
   const ctl = $("#controls");
   if (innerWidth < 760) ctl.classList.add("collapsed");
@@ -858,7 +905,7 @@ function overviewHTML() {
   const evs = (d.events || []).slice(0, 8);
   h += `<h4>影响最大的事件</h4>` + (evs.length ? evs.map(evRow).join("") : `<p class="note">还没有事件快照。运行抓取管道后重建。</p>`);
   const act = Net.dormantList ? Net.dormantList.length : 0;
-  h += `<h4>网络状态</h4><p class="note">已接通的休眠连线 ${act} 条。${d.status.fcm_engine ? "" : "节点数值目前来自冲突概率和事件冲击，完整推演要等第 2 期 FCM 引擎上线。"}</p>`;
+  h += `<h4>网络状态</h4><p class="note">已接通的休眠连线 ${act} 条。${d.status.fcm_engine ? "" : "节点上的「压力指数」目前由冲突概率和事件冲击拼出，不是概率；概率只看地面颜色。完整推演要等第 2 期 FCM 引擎上线。"}</p>`;
   if (f) h += `<p class="note">预测批次 ${esc(f.run_id)}，模型 ${esc(f.model)} ${esc(f.model_version || "")}，共 ${f.n} 条，全部留档可复盘。</p>`;
   if (d.status.events && d.status.events.attribution) h += `<p class="note">事件数据来源：${esc(d.status.events.attribution)}</p>`;
   return h;
@@ -914,7 +961,7 @@ function nodeHTML(iso, code) {
       <b class="${e.w >= 0 ? "pos" : "neg"}">${e.w >= 0 ? "+" : ""}${e.w.toFixed(2)}</b></div>`; };
   let h = `<button class="back" data-go="country|${iso}" type="button">← ${esc(c ? c.name : iso)}</button>
     <h3 style="margin-top:8px"><span style="color:${DIM_COLORS[m.dimension]}">●</span> ${esc(m.name)}</h3>
-    <p class="sub">${esc(m.dimension)} · ${esc(c ? c.name : iso)}${x != null ? ` · 当前值 ${x.toFixed(2)}` : ""}</p>
+    <p class="sub">${esc(m.dimension)} · ${esc(c ? c.name : iso)}${x != null ? ` · 压力指数 ${x.toFixed(2)}` : ""}</p>
     ${m.definition ? `<p class="note">${esc(m.definition)}${m.positive_means ? `。${esc(m.positive_means)}` : ""}</p>` : ""}
     <p class="note">管子越粗权重越大；<span class="pos">正号</span>表示推高，<span class="neg">负号</span>表示压低。数值是专家初值，尚未回测校准 <span class="tag subj">主观</span></p>
     <h4>它影响谁（${out.length}）</h4>${out.map((e) => row(e, e.t)).join("") || `<p class="note">无</p>`}

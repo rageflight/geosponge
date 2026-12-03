@@ -22,7 +22,7 @@ python -m pytest geosponge/web/tests -q
 
 ## 因素网怎么画
 
-- **节点 = 因素 × 地点**：每块国土上铺 42 个因素节点（位置在 `static/data/sites.json`，在国土内均匀撒点）。
+- **节点 = 因素 × 地点**：每块国土上铺全部因素节点（v0.5 为 44 个）（位置在 `static/data/sites.json`，在国土内均匀撒点）。
 - **管子**：颜色 = 源因素所属的类别（7 类，可在左侧开关），粗细 = 有效耦合 |w|·(0.35 + 0.65·活跃度)。
   脉冲沿管子从源因素流向目标因素，只在真正被拉动的管子上出现。
 - **连线种类**：国内按权重矩阵（138 条）；相邻国家之间同一因素相连（空间连续），并按传导规则 T1 把冲突连到邻国的动荡和人口流动；
@@ -53,7 +53,7 @@ web/
     index.html  style.css  app.js
     vendor/globe-three.min.js   globe.gl 2.46.2 + three 0.187.0 本地打包（MIT），不依赖 CDN
     data/countries.geojson      Natural Earth 110m（公有领域），加了 ISO3、中文名、标注点；克里米亚按联合国立场划归乌克兰
-    data/sites.json             每国 42 个因素节点的位置
+    data/sites.json             每国 56 个候选位置（因素数 ≤ 56 时互不重叠）
   tests/test_build.py
 ```
 

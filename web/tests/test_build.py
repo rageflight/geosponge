@@ -72,4 +72,7 @@ def test_sites_cover_all_countries():
     geo = json.loads((B.STATIC / "data" / "countries.geojson").read_text())
     isos = {f["properties"].get("iso3") for f in geo["features"]} - {None, "ATA"}
     assert isos <= set(sites)
-    assert all(len(v) == 42 for v in sites.values())
+    # 每个因素都要有自己的位置，不能两个因素叠在同一点上
+    import csv
+    n_nodes = sum(1 for _ in csv.DictReader((B.GEOSPONGE_DIR / "phase1" / "nodes.csv").open(encoding="utf-8-sig"))) if (B.GEOSPONGE_DIR / "phase1" / "nodes.csv").exists() else 44
+    assert all(len(v) >= n_nodes for v in sites.values())

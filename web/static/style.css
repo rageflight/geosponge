@@ -124,6 +124,12 @@ select {
 }
 .tooltip b { font-weight: 500; }
 .tooltip .mono { font-family: var(--font-data); }
+.choke { display: flex; align-items: center; gap: 5px; transform: translate(-5px, -50%); pointer-events: auto; cursor: help;
+  font-size: 11px; color: #bfe6ff; text-shadow: 0 0 4px #000, 0 0 2px #000; white-space: nowrap; }
+.choke i { width: 7px; height: 7px; transform: rotate(45deg); border: 1.5px solid #8fd3ff; background: rgba(10, 20, 32, 0.8);
+  box-shadow: 0 0 6px rgba(143, 211, 255, 0.7); }
+.choke span { opacity: 0.85; }
+.globe-far .choke span { display: none; }
 #node-labels { position: fixed; inset: 0; pointer-events: none; z-index: 4; }
 #node-labels span {
   position: absolute; transform: translate(-50%, -130%); font-size: 11px; white-space: nowrap;
