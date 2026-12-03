@@ -1,0 +1,967 @@
+/* GeoSponge 张力地球：前端。
+ * 数据：data/live.json（由 python -m geosponge.web build 生成）、data/countries.geojson、data/sites.json
+ * 渲染：globe.gl 画地球和国家着色；因素网是自写的 three.js 层：
+ *   - 节点 = 每块国土上的 42 个因素（位置来自 sites.json）
+ *   - 管子 = 因素之间的边：颜色 = 源因素的类别，粗细 = 权重
+ *   - 弹簧模拟：边越强、节点越活跃，静止长度越短（互相拉近）；节点活跃度把它往外顶，热点处网鼓起来
+ *   - 休眠连线越过阈值后接通，带一次闪光和回弹
+ */
+(() => {
+"use strict";
+const THREE = window.THREE;
+const $ = (s) => document.querySelector(s);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+const DIM_COLORS = {
+  "冲突状态": "#ff4d3d", "实力与军事": "#ff9a3c", "外部关系与博弈": "#ffd23f", "经济与金融": "#38d39f",
+  "资源与供应链": "#27c2e0", "内政与社会": "#a78bfa", "自然与健康": "#4c8dff",
+};
+const DIM_ORDER = Object.keys(DIM_COLORS);
+// 在相邻国家之间按「同一因素」相连的因素：空间上会外溢或传导的那些
+const SPATIAL = ["CON", "UNR", "MIG", "POS", "GRY", "CLIM", "HAZ", "WAT", "HLTH", "FOOD", "ENE", "TRD", "GROW", "CHK"];
+const ENERGY_EXPORTERS = new Set(["RUS", "IRN", "VEN", "SAU", "IRQ", "QAT", "ARE", "KWT", "NOR", "DZA", "NGA", "LBY", "KAZ"]);
+const FAMILY_COLORS = {
+  violence: "#ff4d3d", mass_violence: "#ff2a55", posture: "#ff9a3c", threat: "#ffb547", coercion: "#ffb547",
+  protest: "#ffe066", sanction: "#c084fc", agreement: "#4ade80", cooperation: "#4ade80", natural: "#5cc8ff",
+};
+const R = 100;            // globe.gl 的地球半径（场景单位）
+const BASE_H = 0.010;     // 节点基础高度（相对半径）
+
+const S = {
+  data: null, geo: null, sites: null, target: "T02_conflict_12m", families: new Set(DIM_ORDER),
+  layers: { fill: true, net: true, events: true, rotate: true }, view: { kind: "overview" },
+  byIso: new Map(), nodeIdx: new Map(), codes: [], codeIdx: new Map(),
+};
+
+// ------------------------------------------------------------------ 工具
+const pct = (p) => (p == null ? "—" : p < 0.01 ? "<1%" : p > 0.99 ? ">99%" : Math.round(p * 100) + "%");
+function riskColor(p) {
+  if (p == null) return "rgba(28,40,54,0.55)";
+  const stops = [[0, [19, 33, 47]], [0.1, [48, 40, 52]], [0.3, [110, 44, 40]], [0.6, [190, 58, 32]], [1, [255, 90, 60]]];
+  const t = clamp(Math.pow(p, 0.75), 0, 1);
+  let i = 0; while (i < stops.length - 2 && t > stops[i + 1][0]) i++;
+  const [t0, c0] = stops[i], [t1, c1] = stops[i + 1], k = (t - t0) / (t1 - t0);
+  const c = c0.map((v, j) => Math.round(v + (c1[j] - v) * k));
+  return `rgba(${c[0]},${c[1]},${c[2]},0.5)`;
+}
+function unitVec(lat, lng) {
+  // 与 globe.gl 的坐标约定一致（getCoords）
+  const phi = (90 - lat) * Math.PI / 180, theta = (90 - lng) * Math.PI / 180;
+  return new THREE.Vector3(Math.sin(phi) * Math.cos(theta), Math.cos(phi), Math.sin(phi) * Math.sin(theta));
+}
+function angDist2(a, b) { const d = a.dot(b); return 2 * (1 - d); }  // ≈ θ²
+function fmtTime(s) {
+  if (!s) return "—";
+  const d = new Date(String(s).replace(" ", "T") + (/[zZ+]/.test(s) ? "" : "Z"));
+  if (isNaN(d)) return s;
+  return d.toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+}
+
+// ------------------------------------------------------------------ 载入
+async function getJSON(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error(url + " " + r.status);
+  return r.json();
+}
+
+async function main() {
+  try {
+    [S.geo, S.sites] = await Promise.all([getJSON("data/countries.geojson"), getJSON("data/sites.json")]);
+  } catch (e) {
+    $("#loading-text").textContent = "地图文件载入失败：" + e.message;
+    return;
+  }
+  try {
+    S.data = await getJSON("data/live.json");
+  } catch (e) {
+    S.data = null;
+  }
+  initGlobe();
+  if (!S.data) {
+    $("#loading").hidden = true;
+    const box = $("#empty"); box.hidden = false;
+    box.innerHTML = `<div><h3>还没有数据</h3><p>先在 geosponge 文件夹的上一级目录运行 <code>python -m geosponge.web build</code>，
+      它会把统计层预测和事件快照汇成 <code>web/static/data/live.json</code>。</p></div>`;
+    return;
+  }
+  ingest(S.data);
+  buildUI();
+  Net.build();
+  Events.build();
+  applyFill();
+  renderDetail();
+  $("#loading").hidden = true;
+  requestAnimationFrame(loop);
+  setInterval(refresh, 60000);
+}
+
+function ingest(d) {
+  S.codes = d.network.nodes.map((n) => n.code);
+  S.codeIdx = new Map(S.codes.map((c, i) => [c, i]));
+  S.nodeMeta = new Map(d.network.nodes.map((n) => [n.code, n]));
+  S.byIso = new Map(d.countries.map((c) => [c.iso3, c]));
+  const f = d.status.forecast, ev = d.status.events;
+  const parts = [];
+  parts.push(f ? `冲突预测 ${f.issue_month} 发布（数据截至 ${f.data_cutoff}）` : "冲突预测：暂无");
+  parts.push(ev ? `事件更新于 ${fmtTime(ev.as_of)}` : "事件：暂无");
+  parts.push(`因素 ${d.status.factors.n_nodes} 个、权重 ${d.status.factors.n_edges} 条`);
+  $("#status-line").textContent = parts.join(" · ");
+  if (d.status.example) $("#status-line").textContent = "【示例数据，不是真实预测】 " + $("#status-line").textContent;
+}
+
+async function refresh() {
+  try {
+    const d = await getJSON("data/live.json");
+    if (d.generated_at === S.data.generated_at) return;
+    S.data = d; ingest(d); Net.updateState(); Events.build(); applyFill(); renderDetail();
+  } catch (e) { /* 静态预览没有后端，忽略 */ }
+}
+
+// ------------------------------------------------------------------ 地球
+let globe;
+function initGlobe() {
+  const el = $("#globe");
+  try { globe = new Globe(el, { rendererConfig: { antialias: true } }); }
+  catch (e) { globe = Globe({ rendererConfig: { antialias: true } })(el); }
+  globe
+    .backgroundColor("#05080d")
+    .showAtmosphere(true).atmosphereColor("#3b6ea8").atmosphereAltitude(0.18)
+    .polygonsData(S.geo.features.filter((f) => f.properties.iso3 && f.properties.iso3 !== "ATA"))
+    .polygonAltitude(0.004)
+    .polygonSideColor(() => "rgba(0,0,0,0)")
+    .polygonStrokeColor(() => "rgba(150,180,210,0.22)")
+    .polygonCapColor((f) => "rgba(28,40,54,0.55)")
+    .polygonLabel((f) => polygonLabel(f))
+    .onPolygonClick((f) => selectCountry(f.properties.iso3, true))
+    .polygonsTransitionDuration(600)
+    .pointOfView({ lat: 28, lng: 42, altitude: 2.35 }, 0);
+  const mat = globe.globeMaterial();
+  mat.color = new THREE.Color("#0a1420");
+  mat.emissive = new THREE.Color("#050c16");
+  if ("shininess" in mat) mat.shininess = 6;
+  const ctl = globe.controls();
+  ctl.autoRotate = true; ctl.autoRotateSpeed = 0.22; ctl.minDistance = R * 1.06; ctl.maxDistance = R * 6;
+  ctl.addEventListener("start", () => { if (S.layers.rotate) { S.layers.rotate = false; $("#t-rotate").checked = false; ctl.autoRotate = false; } });
+  window.addEventListener("resize", () => globe.width(window.innerWidth).height(window.innerHeight));
+}
+
+function polygonLabel(f) {
+  if (!S.data) return "";
+  const c = S.byIso.get(f.properties.iso3);
+  const p = c && typeof c.p[S.target] === "number" ? c.p[S.target] : null;
+  const t = S.data.targets.find((t) => t.id === S.target);
+  return `<div class="tooltip" style="position:static"><b>${esc(f.properties.name_zh)}</b><br>
+    ${esc(t ? t.short : "")}：<span class="mono">${pct(p)}</span> <span class="tag infer">模型推断</span></div>`;
+}
+
+function applyFill() {
+  globe.polygonCapColor((f) => {
+    if (!S.layers.fill) return "rgba(20,32,44,0.45)";
+    const c = S.byIso.get(f.properties.iso3);
+    const p = c && typeof c.p[S.target] === "number" ? c.p[S.target] : null;
+    if (S.view.kind === "country" && S.view.iso === f.properties.iso3) return "rgba(255,122,69,0.55)";
+    return riskColor(p);
+  });
+}
+
+// ------------------------------------------------------------------ 管状因素网
+const TubeShader = {
+  vertex: `
+    attribute vec3 aA; attribute vec3 aB; attribute float aSide; attribute float aEnd;
+    attribute vec3 aColor; attribute float aWidth; attribute float aAlpha;
+    attribute float aT0; attribute float aT1; attribute float aPulse; attribute float aPhase;
+    uniform vec2 uRes; uniform float uMinPx; uniform float uMaxPx; uniform float uAlphaMul; uniform float uTime;
+    varying float vAcross; varying vec3 vColor; varying float vAlpha; varying float vT; varying float vPulse; varying float vHead;
+    void main() {
+      vec4 ca = projectionMatrix * modelViewMatrix * vec4(aA, 1.0);
+      vec4 cb = projectionMatrix * modelViewMatrix * vec4(aB, 1.0);
+      vec2 sa = ca.xy / ca.w * uRes * 0.5, sb = cb.xy / cb.w * uRes * 0.5;
+      vec2 dir = sb - sa; float L = length(dir); dir = L > 1e-4 ? dir / L : vec2(1.0, 0.0);
+      vec2 n = vec2(-dir.y, dir.x);
+      vec4 c = mix(ca, cb, aEnd);
+      float px = aWidth * projectionMatrix[1][1] * uRes.y * 0.5 / c.w;
+      float fade = clamp(px / uMinPx, 0.0, 1.0);
+      px = clamp(px, uMinPx, uMaxPx);
+      c.xy += n * aSide * px * 0.5 / (uRes * 0.5) * c.w;
+      gl_Position = c;
+      vAcross = aSide; vColor = aColor; vAlpha = aAlpha * uAlphaMul * (0.35 + 0.65 * fade);
+      vT = mix(aT0, aT1, aEnd); vPulse = aPulse;
+      vHead = fract(aPhase + uTime * (0.25 + 0.35 * aPulse));   // 冲击沿管子从源因素流向目标因素
+    }`,
+  fragment: `
+    varying float vAcross; varying vec3 vColor; varying float vAlpha; varying float vT; varying float vPulse; varying float vHead;
+    void main() {
+      float s = sqrt(max(0.0, 1.0 - vAcross * vAcross));      // 圆管截面
+      float d = (vT - vHead) / 0.07;
+      float band = vPulse * exp(-d * d) * step(vT, vHead + 0.02);   // 只亮在脉冲头后方
+      float d2 = (vT - vHead) / 0.03; band += vPulse * 0.5 * exp(-d2 * d2);
+      vec3 col = vColor * (0.28 + 0.72 * s + 1.4 * band) + vec3(1.0) * (pow(s, 14.0) * 0.35 + 0.5 * band * s);
+      gl_FragColor = vec4(col, min(1.0, vAlpha * (0.45 + 0.55 * s) + band * 0.6 * vAlpha));
+    }`,
+};
+const PointShader = {
+  vertex: `
+    attribute vec3 aColor; attribute float aSize; attribute float aAlpha;
+    uniform float uScale; varying vec3 vColor; varying float vAlpha;
+    void main() {
+      vec4 mv = modelViewMatrix * vec4(position, 1.0);
+      gl_Position = projectionMatrix * mv;
+      gl_PointSize = clamp(aSize * uScale / -mv.z, 1.0, 22.0);
+      vColor = aColor; vAlpha = aAlpha;
+    }`,
+  fragment: `
+    varying vec3 vColor; varying float vAlpha;
+    void main() {
+      vec2 p = gl_PointCoord * 2.0 - 1.0; float r = dot(p, p);
+      if (r > 1.0) discard;
+      float core = exp(-r * 3.0);
+      gl_FragColor = vec4(vColor * (0.6 + 0.6 * core) + vec3(0.4) * pow(core, 6.0), vAlpha * (0.25 + 0.75 * core));
+    }`,
+};
+
+const Net = {
+  build() {
+    const d = S.data, K = S.codes.length;
+    const isos = d.countries.map((c) => c.iso3).filter((iso) => S.sites[iso]);
+    this.isos = isos;
+    const N = isos.length * K;
+    this.N = N; this.K = K;
+    this.u = new Float32Array(N * 3); this.P = new Float32Array(N * 3); this.V = new Float32Array(N * 3);
+    this.anchor = new Float32Array(N * 3);
+    this.act = new Float32Array(N); this.phase = new Float32Array(N); this.omega = new Float32Array(N);
+    this.dim = new Uint8Array(N); this.country = new Uint16Array(N);
+    S.nodeIdx = new Map();
+    const dimOf = S.codes.map((c) => Math.max(0, DIM_ORDER.indexOf(S.nodeMeta.get(c).dimension)));
+    this.dimOf = dimOf;
+    isos.forEach((iso, ci) => {
+      const sites = S.sites[iso];
+      S.nodeIdx.set(iso, ci * K);
+      for (let k = 0; k < K; k++) {
+        const i = ci * K + k, s = sites[k % sites.length];
+        const v = unitVec(s[0], s[1]);
+        this.u.set([v.x, v.y, v.z], i * 3);
+        this.dim[i] = dimOf[k]; this.country[i] = ci;
+        this.phase[i] = (ci * 1.7 + k * 0.13) % (Math.PI * 2);
+      }
+    });
+    this.updateState(true);
+    for (let i = 0; i < N * 3; i++) this.anchor[i] = this.u[i] * R * (1 + BASE_H);
+    for (let i = 0; i < N * 3; i++) this.P[i] = this.anchor[i];
+    this.buildEdges();
+    this.buildMeshes();
+    this.mid = new THREE.Vector3(); this.tmpA = new THREE.Vector3(); this.tmpB = new THREE.Vector3();
+  },
+
+  idx(iso, code) { const b = S.nodeIdx.get(iso); const k = S.codeIdx.get(code); return b == null || k == null ? -1 : b + k; },
+
+  // 节点活跃度：国家状态值 + 国家紧张度 + 附近事件
+  updateState(first) {
+    const d = S.data, K = this.K;
+    const evs = d.events || [];
+    const evVec = evs.map((e) => ({ v: unitVec(e.lat, e.lon), w: Math.min(1.2, e.impact * 2.2), nat: !!e.natural }));
+    const CONFLICT = new Set(["CON", "POS", "GRY", "UNR", "MIG", "PRX", "MISP", "NAT"]);
+    const NATURE = new Set(["HAZ", "CLIM", "WAT", "HLTH", "FOOD", "GFOOD"]);
+    const sig2 = Math.pow(5 * Math.PI / 180, 2);
+    this.isos.forEach((iso, ci) => {
+      const c = S.byIso.get(iso);
+      const t = c ? c.tension : 0;
+      for (let k = 0; k < K; k++) {
+        const i = ci * K + k, code = S.codes[k];
+        const x = c && c.x[code] != null ? Math.abs(c.x[code]) : 0;
+        const u = new THREE.Vector3(this.u[i * 3], this.u[i * 3 + 1], this.u[i * 3 + 2]);
+        let field = 0;
+        for (const e of evVec) {
+          const g = Math.exp(-angDist2(u, e.v) / sig2);
+          if (g < 0.02) continue;
+          const rel = e.nat ? (NATURE.has(code) ? 1 : 0.25) : (CONFLICT.has(code) ? 1 : 0.3);
+          field += e.w * g * rel;
+        }
+        const tw = CONFLICT.has(code) ? 0.55 : 0.3;
+        const a = clamp(x + tw * t + Math.min(0.9, field), 0, 1.6);
+        this.act[i] = a;
+        this.omega[i] = 0.55 + 2.4 * t;
+      }
+    });
+    this.computeDormant();
+    if (!first) this.refreshEdgeStyle();
+  },
+
+  // 休眠连线：按当前状态判断是否接通
+  computeDormant() {
+    const d = S.data, rules = d.network.dormant || [];
+    const prev = this.dormantOn || new Set();
+    const on = new Set(), list = [];
+    const val = (iso, code) => { const c = S.byIso.get(iso); return c && c.x[code] != null ? c.x[code] : 0; };
+    const test = (v, op, thr) => (op === ">" ? v > thr : v < thr);
+    for (const r of rules) {
+      if (r.cross === "alliance") {
+        for (const rel of d.relations.filter((x) => x.type === "alliance" && x.label === "事实")) {
+          for (const [a, b] of [[rel.a, rel.b], [rel.b, rel.a]]) {
+            if (test(val(a, "CON"), ">", r.on[2])) { const key = `${r.id}|${a}|${b}`; on.add(key); list.push({ ...r, iso: b, from: a, key }); }
+          }
+        }
+      } else if (r.cross === "sanction") {
+        for (const rel of d.relations.filter((x) => x.type === "sanction")) {
+          if (ENERGY_EXPORTERS.has(rel.b) && test(val(rel.b, "SANC"), ">", r.on[2])) {
+            const key = `${r.id}|${rel.b}|${rel.a}`; on.add(key); list.push({ ...r, iso: rel.a, from: rel.b, key });
+          }
+        }
+      } else {
+        for (const c of d.countries) {
+          if (r.needs === "nuclear" && !c.nuclear) continue;
+          if (test(val(c.iso3, r.on[0]), r.on[1], r.on[2])) {
+            const key = `${r.id}|${c.iso3}`; on.add(key); list.push({ ...r, iso: c.iso3, key });
+          }
+        }
+      }
+    }
+    this.dormantOn = on; this.dormantList = list;
+    this.snapTimes = this.snapTimes || new Map();
+    const now = performance.now() / 1000;
+    for (const k of on) if (!prev.has(k)) this.snapTimes.set(k, now + 1.5 + Math.random() * 2.5);   // 稍后「啪」地接通
+  },
+
+  buildEdges() {
+    const d = S.data, E = [];
+    const add = (i, j, w, kind, extra) => { if (i >= 0 && j >= 0 && i !== j) E.push({ i, j, w, kind, ...extra }); };
+    // 1. 国内：权重矩阵的每条边
+    for (const iso of this.isos) {
+      for (const e of d.network.edges) add(this.idx(iso, e.s), this.idx(iso, e.t), e.w, "fcm", { eid: e.id });
+    }
+    // 2. 相邻国家之间：同一因素相连（空间连续），以及冲突外溢 T1
+    for (const [a, b] of d.neighbors) {
+      for (const code of SPATIAL) add(this.idx(a, code), this.idx(b, code), 0.12, "spatial");
+      for (const [x, y] of [[a, b], [b, a]]) {
+        add(this.idx(x, "CON"), this.idx(y, "UNR"), 0.15, "transmit", { rule: "T1" });
+        add(this.idx(x, "CON"), this.idx(y, "MIG"), 0.15, "transmit", { rule: "T1" });
+      }
+    }
+    // 3. 国家间关系
+    for (const r of d.relations) {
+      if (r.type === "alliance") add(this.idx(r.a, "ALL"), this.idx(r.b, "ALL"), 0.5 * r.strength, "relation", { rel: r });
+      if (r.type === "rivalry") {
+        add(this.idx(r.a, "POS"), this.idx(r.b, "POS"), 0.5 * r.strength, "relation", { rel: r });
+        add(this.idx(r.a, "CON"), this.idx(r.b, "CON"), 0.4 * r.strength, "relation", { rel: r });
+      }
+      if (r.type === "sanction") add(this.idx(r.a, "DEC"), this.idx(r.b, "SANC"), 0.4 * r.strength, "relation", { rel: r });
+    }
+    // 4. 实时事件把两国的同一因素拉在一起
+    for (const dy of d.dyads || []) {
+      for (const [code, v] of Object.entries(dy.nodes)) add(this.idx(dy.a, code), this.idx(dy.b, code), Math.min(1, v), "event", { dyad: dy });
+    }
+    // 5. 休眠连线（全部预先建好，未接通时宽度为 0）
+    for (const r of d.network.dormant || []) {
+      if (r.cross === "alliance") {
+        for (const rel of d.relations.filter((x) => x.type === "alliance" && x.label === "事实")) {
+          for (const [a, b] of [[rel.a, rel.b], [rel.b, rel.a]]) add(this.idx(a, "CON"), this.idx(b, "CON"), r.w, "dormant", { key: `${r.id}|${a}|${b}`, rule: r });
+        }
+      } else if (r.cross === "sanction") {
+        for (const rel of d.relations.filter((x) => x.type === "sanction")) add(this.idx(rel.b, "SANC"), this.idx(rel.a, "ENE"), r.w, "dormant", { key: `${r.id}|${rel.b}|${rel.a}`, rule: r });
+      } else {
+        for (const iso of this.isos) add(this.idx(iso, r.src), this.idx(iso, r.tgt), r.w, "dormant", { key: `${r.id}|${iso}`, rule: r });
+      }
+    }
+    // 长边分段画成弧
+    let segs = 0;
+    for (const e of E) {
+      const ax = this.anchor, i = e.i * 3, j = e.j * 3;
+      const dx = ax[i] - ax[j], dy = ax[i + 1] - ax[j + 1], dz = ax[i + 2] - ax[j + 2];
+      e.len0 = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      e.nseg = e.len0 > 9 ? (e.len0 > 40 ? 6 : 3) : 1;
+      e.seg0 = segs; segs += e.nseg;
+      e.dimIdx = this.dim[e.i];
+    }
+    this.E = E; this.nSeg = segs;
+  },
+
+  buildMeshes() {
+    const S4 = this.nSeg * 4;
+    const g = new THREE.BufferGeometry();
+    this.aA = new Float32Array(S4 * 3); this.aB = new Float32Array(S4 * 3);
+    const side = new Float32Array(S4), end = new Float32Array(S4);
+    this.aColor = new Float32Array(S4 * 3); this.aWidth = new Float32Array(S4); this.aAlpha = new Float32Array(S4);
+    const t0 = new Float32Array(S4), t1 = new Float32Array(S4), phase = new Float32Array(S4);
+    this.aPulse = new Float32Array(S4);
+    for (const e of this.E) {
+      const ph = Math.random();
+      for (let s = 0; s < e.nseg; s++) {
+        const v = (e.seg0 + s) * 4;
+        for (let q = 0; q < 4; q++) { t0[v + q] = s / e.nseg; t1[v + q] = (s + 1) / e.nseg; phase[v + q] = ph; }
+      }
+    }
+    const index = new Uint32Array(this.nSeg * 6);
+    for (let s = 0; s < this.nSeg; s++) {
+      const v = s * 4;
+      side.set([-1, 1, -1, 1], v); end.set([0, 0, 1, 1], v);
+      index.set([v, v + 1, v + 2, v + 1, v + 3, v + 2], s * 6);
+    }
+    const attr = (a, n) => new THREE.BufferAttribute(a, n);
+    g.setAttribute("position", attr(new Float32Array(S4 * 3), 3));
+    g.setAttribute("aA", attr(this.aA, 3)); g.setAttribute("aB", attr(this.aB, 3));
+    g.setAttribute("aSide", attr(side, 1)); g.setAttribute("aEnd", attr(end, 1));
+    g.setAttribute("aColor", attr(this.aColor, 3)); g.setAttribute("aWidth", attr(this.aWidth, 1)); g.setAttribute("aAlpha", attr(this.aAlpha, 1));
+    g.setAttribute("aT0", attr(t0, 1)); g.setAttribute("aT1", attr(t1, 1)); g.setAttribute("aPhase", attr(phase, 1));
+    g.setAttribute("aPulse", attr(this.aPulse, 1));
+    g.setIndex(new THREE.BufferAttribute(index, 1));
+    g.boundingSphere = new THREE.Sphere(new THREE.Vector3(), R * 3);
+    this.tubeMat = new THREE.ShaderMaterial({
+      vertexShader: TubeShader.vertex, fragmentShader: TubeShader.fragment, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      uniforms: { uRes: { value: new THREE.Vector2(innerWidth, innerHeight) }, uMinPx: { value: 0.9 }, uMaxPx: { value: 7 }, uAlphaMul: { value: 1 }, uTime: { value: 0 } },
+    });
+    this.tubes = new THREE.Mesh(g, this.tubeMat); this.tubes.frustumCulled = false; this.tubes.renderOrder = 2;
+
+    const pg = new THREE.BufferGeometry();
+    this.pColor = new Float32Array(this.N * 3); this.pSize = new Float32Array(this.N); this.pAlpha = new Float32Array(this.N);
+    pg.setAttribute("position", new THREE.BufferAttribute(this.P, 3));
+    pg.setAttribute("aColor", new THREE.BufferAttribute(this.pColor, 3));
+    pg.setAttribute("aSize", new THREE.BufferAttribute(this.pSize, 1));
+    pg.setAttribute("aAlpha", new THREE.BufferAttribute(this.pAlpha, 1));
+    this.pointMat = new THREE.ShaderMaterial({ vertexShader: PointShader.vertex, fragmentShader: PointShader.fragment,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uScale: { value: 300 } } });
+    this.points = new THREE.Points(pg, this.pointMat); this.points.frustumCulled = false; this.points.renderOrder = 3;
+
+    this.group = new THREE.Group(); this.group.add(this.tubes); this.group.add(this.points);
+    globe.scene().add(this.group);
+    this.refreshEdgeStyle();
+  },
+
+  // 颜色、粗细、透明度：随类别筛选、缩放级别、选中国家变化
+  refreshEdgeStyle() {
+    const alt = globe ? globe.pointOfView().altitude : 2;
+    const far = clamp((alt - 0.6) / 1.6, 0, 1);         // 0 = 很近，1 = 很远
+    this.far = far;
+    const selCi = S.view.iso ? this.isos.indexOf(S.view.iso) : -1;
+    const col = new THREE.Color();
+    const dimCol = DIM_ORDER.map((n) => new THREE.Color(DIM_COLORS[n]));
+    const famOn = DIM_ORDER.map((n) => S.families.has(n));
+    const now = performance.now() / 1000;
+    for (const e of this.E) {
+      const aw = Math.abs(e.w);
+      let width, alpha;
+      const actS = this.act[e.i], actT = this.act[e.j];
+      const coupling = aw * (0.35 + 0.65 * Math.max(actS, actT * 0.5));
+      e.coupling = coupling;
+      if (e.kind === "fcm") {
+        // 远看只留强耦合的主干，拉近展开全部
+        const strong = coupling > 0.22;
+        width = 0.03 + 0.7 * Math.min(1, coupling);
+        alpha = (0.2 + 0.75 * Math.min(1, coupling * 2.2)) * (strong ? 1 - 0.3 * far : 1 - 0.93 * far);
+      }
+      else if (e.kind === "spatial") { width = 0.03 + 0.15 * Math.min(actS, actT); alpha = (0.08 + 0.3 * Math.min(actS, actT)) * (1 - 0.6 * far); }
+      else if (e.kind === "transmit") { width = 0.08 + 0.4 * actS; alpha = 0.15 + 0.5 * actS; }
+      else if (e.kind === "relation") { width = 0.12 + 0.8 * aw; alpha = 0.35 + 0.5 * aw; }
+      else if (e.kind === "event") { width = 0.08 + 0.5 * aw; alpha = 0.4 + 0.5 * aw; }
+      else {   // dormant
+        const on = this.dormantOn.has(e.key) && (this.snapTimes.get(e.key) || 0) <= now;
+        width = on ? 0.35 + 1.2 * aw : 0; alpha = on ? 0.95 : 0;
+      }
+      if (e.len0 > 40 && e.kind !== "dormant") alpha *= 0.35 + 0.65 * far;   // 拉近时跨洋长弧会擦过镜头，减淡
+      if (!famOn[e.dimIdx] && e.kind !== "dormant") { width = 0; alpha = 0; }
+      if (!S.layers.net) { width = 0; alpha = 0; }
+      if (selCi >= 0 && e.kind !== "dormant") {
+        const inSel = this.country[e.i] === selCi || this.country[e.j] === selCi;
+        alpha *= inSel ? 1.25 : 0.35;
+      }
+      // 脉冲：只在因素真正被拉动的管子上流动（有向：源 → 目标）
+      let pulse = width === 0 ? 0 : e.kind === "dormant" ? 1 : e.kind === "spatial" ? 0 : clamp((actS * aw - 0.04) * 3, 0, 1);
+      col.copy(e.kind === "dormant" ? new THREE.Color("#fff1c9") : dimCol[e.dimIdx]);
+      if (e.kind === "event") col.lerp(new THREE.Color("#ffffff"), 0.25);
+      // 级联：点事件后沿传导路径逐段点亮
+      const cs = this.cascade && this.cascade.at.get(e);
+      if (cs != null) {
+        if (cs <= now) { width = Math.max(width, 0.25 + 0.6 * aw) * 1.6; alpha = 1; pulse = 1; col.lerp(new THREE.Color("#ffffff"), 0.35); }
+        else alpha *= 0.3;
+      } else if (this.cascade) alpha *= 0.25;
+      for (let s = 0; s < e.nseg; s++) {
+        const v = (e.seg0 + s) * 4;
+        for (let q = 0; q < 4; q++) {
+          this.aColor[(v + q) * 3] = col.r; this.aColor[(v + q) * 3 + 1] = col.g; this.aColor[(v + q) * 3 + 2] = col.b;
+          this.aWidth[v + q] = width; this.aAlpha[v + q] = Math.min(1, alpha); this.aPulse[v + q] = pulse;
+        }
+      }
+    }
+    const g = this.tubes.geometry;
+    g.attributes.aColor.needsUpdate = g.attributes.aWidth.needsUpdate = g.attributes.aAlpha.needsUpdate = g.attributes.aPulse.needsUpdate = true;
+    for (let i = 0; i < this.N; i++) {
+      const c = dimCol[this.dim[i]], on = famOn[this.dim[i]] && S.layers.net;
+      this.pColor.set([c.r, c.g, c.b], i * 3);
+      this.pSize[i] = on ? 2.5 + 9 * this.act[i] : 0;
+      this.pAlpha[i] = on ? (0.35 + 0.6 * Math.min(1, this.act[i])) * (selCi >= 0 && this.country[i] !== selCi ? 0.5 : 1) : 0;
+    }
+    const pg = this.points.geometry;
+    pg.attributes.aColor.needsUpdate = pg.attributes.aSize.needsUpdate = pg.attributes.aAlpha.needsUpdate = true;
+    this.styleAlt = alt;
+  },
+
+  // 弹簧模拟一步
+  step(t, dt) {
+    const N = this.N, P = this.P, V = this.V, A = this.anchor, u = this.u;
+    // 目标位置：节点被活跃度往外顶，随呼吸起伏
+    for (let i = 0; i < N; i++) {
+      const a = this.act[i];
+      const breathe = 1 + 0.28 * Math.sin(t * this.omega[i] + this.phase[i]);
+      const h = BASE_H + 0.085 * Math.pow(a, 1.35) * breathe;
+      const r = R * (1 + h);
+      A[i * 3] = u[i * 3] * r; A[i * 3 + 1] = u[i * 3 + 1] * r; A[i * 3 + 2] = u[i * 3 + 2] * r;
+    }
+    const F = this.F || (this.F = new Float32Array(N * 3));
+    const kA = 1.6;
+    for (let i = 0; i < N * 3; i++) F[i] = kA * (A[i] - P[i]);
+    // 边：越强越想缩短；跨国长边弱一些，只是「拽」
+    const now = performance.now() / 1000;
+    for (const e of this.E) {
+      let k, rest;
+      if (e.kind === "dormant") {
+        if (!this.dormantOn.has(e.key)) continue;
+        const st = this.snapTimes.get(e.key) || 0;
+        if (st > now) continue;
+        const age = now - st;
+        k = 0.15 + 1.2 * Math.exp(-age * 1.5); rest = e.len0 * 0.55;    // 接通瞬间猛拉一下再回弹
+      } else {
+        const c = Math.min(1, e.coupling || 0);
+        if (e.len0 > 9) { k = 0.05 * c; rest = e.len0 * (1 - 0.25 * c); }
+        else { k = 0.15 + 0.6 * c; rest = e.len0 * (1 - 0.3 * c); }
+      }
+      const i = e.i * 3, j = e.j * 3;
+      const dx = P[j] - P[i], dy = P[j + 1] - P[i + 1], dz = P[j + 2] - P[i + 2];
+      const L = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
+      const f = k * (L - rest) / L;
+      F[i] += f * dx; F[i + 1] += f * dy; F[i + 2] += f * dz;
+      F[j] -= f * dx; F[j + 1] -= f * dy; F[j + 2] -= f * dz;
+    }
+    const damp = Math.pow(0.04, dt);
+    for (let i = 0; i < N * 3; i++) { V[i] = (V[i] + F[i] * dt) * damp; P[i] += V[i] * dt; }
+    // 不能钻进地球
+    for (let i = 0; i < N; i++) {
+      const x = P[i * 3], y = P[i * 3 + 1], z = P[i * 3 + 2], r = Math.sqrt(x * x + y * y + z * z);
+      const min = R * (1 + BASE_H * 0.6);
+      if (r < min) { const s = min / r; P[i * 3] *= s; P[i * 3 + 1] *= s; P[i * 3 + 2] *= s; }
+    }
+    this.points.geometry.attributes.position.needsUpdate = true;
+    this.writeTubes();
+  },
+
+  writeTubes() {
+    const P = this.P, aA = this.aA, aB = this.aB;
+    const a = this.tmpA, b = this.tmpB, m = this.mid;
+    for (const e of this.E) {
+      if (this.aWidth[e.seg0 * 4] === 0) continue;
+      const i = e.i * 3, j = e.j * 3;
+      if (e.nseg === 1) {
+        const v = e.seg0 * 4;
+        for (let q = 0; q < 4; q++) {
+          aA[(v + q) * 3] = P[i]; aA[(v + q) * 3 + 1] = P[i + 1]; aA[(v + q) * 3 + 2] = P[i + 2];
+          aB[(v + q) * 3] = P[j]; aB[(v + q) * 3 + 1] = P[j + 1]; aB[(v + q) * 3 + 2] = P[j + 2];
+        }
+        continue;
+      }
+      // 弧：在两端方向之间插值，半径抬高
+      a.set(P[i], P[i + 1], P[i + 2]); b.set(P[j], P[j + 1], P[j + 2]);
+      const ra = a.length(), rb = b.length(), chord = a.distanceTo(b);
+      const lift = Math.min(0.22 * R, 0.16 * chord);
+      let px = a.x, py = a.y, pz = a.z;
+      for (let s = 1; s <= e.nseg; s++) {
+        const t = s / e.nseg;
+        m.copy(a).multiplyScalar(1 - t).addScaledVector(b, t);
+        const r = ra + (rb - ra) * t + lift * Math.sin(Math.PI * t);
+        m.setLength(r);
+        const v = (e.seg0 + s - 1) * 4;
+        for (let q = 0; q < 4; q++) {
+          aA[(v + q) * 3] = px; aA[(v + q) * 3 + 1] = py; aA[(v + q) * 3 + 2] = pz;
+          aB[(v + q) * 3] = m.x; aB[(v + q) * 3 + 1] = m.y; aB[(v + q) * 3 + 2] = m.z;
+        }
+        px = m.x; py = m.y; pz = m.z;
+      }
+    }
+    const g = this.tubes.geometry;
+    g.attributes.aA.needsUpdate = g.attributes.aB.needsUpdate = true;
+  },
+
+  // 屏幕上离鼠标最近的节点
+  pick(mx, my, maxPx) {
+    const cam = globe.camera(), v = new THREE.Vector3(), camPos = cam.position;
+    let best = -1, bd = maxPx * maxPx;
+    for (let i = 0; i < this.N; i++) {
+      if (this.pAlpha[i] === 0) continue;
+      v.set(this.P[i * 3], this.P[i * 3 + 1], this.P[i * 3 + 2]);
+      if (v.dot(camPos) / v.length() < R * 0.9) continue;           // 背面
+      v.project(cam);
+      const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
+      const d2 = (sx - mx) ** 2 + (sy - my) ** 2;
+      if (d2 < bd) { bd = d2; best = i; }
+    }
+    return best;
+  },
+  nodeInfo(i) { const ci = Math.floor(i / this.K); return { iso: this.isos[ci], code: S.codes[i % this.K] }; },
+
+  // 从事件所在国的对应因素出发，沿权重网向外传导，逐段点亮（解释用，不是推演结果）
+  startCascade(ev) {
+    const seedCode = seedNode(ev.family);
+    const iso = ev.iso3 || ev.actor2 || ev.actor1;
+    const seed = this.idx(iso, seedCode);
+    if (seed < 0) { this.cascade = null; return null; }
+    if (!this.out) {
+      this.out = new Map();
+      for (const e of this.E) {
+        if (e.kind === "dormant" && !this.dormantOn.has(e.key)) continue;
+        if (!this.out.has(e.i)) this.out.set(e.i, []);
+        this.out.get(e.i).push(e);
+        if (e.kind !== "fcm" && e.kind !== "transmit") { if (!this.out.has(e.j)) this.out.set(e.j, []); this.out.get(e.j).push({ ...e, i: e.j, j: e.i, ref: e }); }
+      }
+    }
+    const t0 = performance.now() / 1000 + 0.3, HOP = 0.9, at = new Map(), steps = [];
+    let frontier = [{ n: seed, s: 1 }]; const seen = new Set([seed]);
+    for (let hop = 0; hop < 4 && frontier.length; hop++) {
+      const next = [];
+      for (const f of frontier) {
+        const cand = (this.out.get(f.n) || []).map((e) => ({ e, s: f.s * Math.abs(e.w) })).filter((c) => c.s > 0.03)
+          .sort((a, b) => b.s - a.s).slice(0, hop === 0 ? 5 : 3);
+        for (const c of cand) {
+          const real = c.e.ref || c.e;
+          if (!at.has(real)) at.set(real, t0 + hop * HOP);
+          if (!seen.has(c.e.j)) { seen.add(c.e.j); next.push({ n: c.e.j, s: c.s }); steps.push({ hop, from: c.e.i, to: c.e.j, w: c.e.w, s: c.s, kind: c.e.kind }); }
+        }
+      }
+      frontier = next.sort((a, b) => b.s - a.s).slice(0, 6);
+    }
+    this.cascade = { at, until: t0 + 4 * HOP + 6, times: [...new Set(at.values())].sort() };
+    this.refreshEdgeStyle();
+    return { seed, steps };
+  },
+  stopCascade() { if (this.cascade) { this.cascade = null; this.refreshEdgeStyle(); } },
+};
+
+// ------------------------------------------------------------------ 事件
+const Events = {
+  build() {
+    const evs = (S.data.events || []).slice(0, 500);
+    this.evs = evs;
+    if (!this.points) {
+      const g = new THREE.BufferGeometry();
+      this.mat = new THREE.ShaderMaterial({ vertexShader: PointShader.vertex, fragmentShader: PointShader.fragment,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, uniforms: { uScale: { value: 300 } } });
+      this.points = new THREE.Points(g, this.mat); this.points.frustumCulled = false; this.points.renderOrder = 4;
+      globe.scene().add(this.points);
+    }
+    const n = evs.length, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), size = new Float32Array(n), al = new Float32Array(n);
+    const c = new THREE.Color();
+    evs.forEach((e, k) => {
+      const v = unitVec(e.lat, e.lon).multiplyScalar(R * 1.006);
+      pos.set([v.x, v.y, v.z], k * 3);
+      c.set(FAMILY_COLORS[e.family] || FAMILY_COLORS[e.family.split(":")[0]] || "#dddddd");
+      col.set([c.r, c.g, c.b], k * 3);
+      size[k] = 6 + 22 * Math.sqrt(e.impact); al[k] = 0.95;
+    });
+    const g = this.points.geometry;
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+    g.setAttribute("aColor", new THREE.BufferAttribute(col, 3));
+    g.setAttribute("aSize", new THREE.BufferAttribute(size, 1));
+    g.setAttribute("aAlpha", new THREE.BufferAttribute(al, 1));
+    this.pos = pos;
+    this.applyVisibility();
+  },
+  applyVisibility() {
+    this.points.visible = S.layers.events;
+    const top = S.layers.events ? this.evs.slice(0, 18) : [];
+    globe.ringsData(top).ringLat((e) => e.lat).ringLng((e) => e.lon).ringAltitude(0.007)
+      .ringColor((e) => () => (FAMILY_COLORS[e.family] || FAMILY_COLORS[e.family.split(":")[0]] || "#ffffff") + "aa")
+      .ringMaxRadius((e) => 1.5 + 6 * Math.sqrt(e.impact)).ringPropagationSpeed(1.2).ringRepeatPeriod(1800);
+  },
+  pick(mx, my, maxPx) {
+    if (!S.layers.events) return -1;
+    const cam = globe.camera(), v = new THREE.Vector3();
+    let best = -1, bd = maxPx * maxPx;
+    this.evs.forEach((e, k) => {
+      v.set(this.pos[k * 3], this.pos[k * 3 + 1], this.pos[k * 3 + 2]);
+      if (v.dot(cam.position) / v.length() < R * 0.9) return;
+      v.project(cam);
+      const sx = (v.x + 1) / 2 * innerWidth, sy = (1 - v.y) / 2 * innerHeight;
+      const d2 = (sx - mx) ** 2 + (sy - my) ** 2;
+      if (d2 < bd) { bd = d2; best = k; }
+    });
+    return best;
+  },
+};
+
+// ------------------------------------------------------------------ 动画循环、标签、悬停
+let lastT = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  const t = now / 1000;
+  const alt = globe.pointOfView().altitude;
+  const cz = Net.cascade;
+  const hopDue = cz && cz.times.length && cz.times[0] <= t;
+  if (hopDue) cz.times.shift();
+  if (cz && t > cz.until) Net.cascade = null;
+  if (hopDue || Math.abs(alt - (Net.styleAlt ?? alt)) > 0.08 || (Net.pendingSnap && Net.pendingSnap <= t)) Net.refreshEdgeStyle();
+  // 接通时刻到了就刷新一次样式
+  if (Net.snapTimes) {
+    let next = Infinity;
+    for (const v of Net.snapTimes.values()) if (v > t && v < next) next = v;
+    Net.pendingSnap = next === Infinity ? 0 : next;
+  }
+  Net.tubeMat.uniforms.uRes.value.set(innerWidth, innerHeight);
+  Net.tubeMat.uniforms.uTime.value = t;
+  const scale = innerHeight * 0.5 * globe.camera().projectionMatrix.elements[5] * 0.06;
+  Net.pointMat.uniforms.uScale.value = scale;
+  if (Events.mat) Events.mat.uniforms.uScale.value = scale * 0.8;
+  Net.step(t, dt);
+  updateLabels(alt);
+  requestAnimationFrame(loop);
+}
+
+const labelBox = $("#node-labels");
+let labelIso = null, labelEls = [];
+function updateLabels(alt) {
+  let iso = null;
+  if (alt < 0.75 && S.layers.net) {
+    if (S.view.iso) iso = S.view.iso;
+    else {
+      const pov = globe.pointOfView(), c = unitVec(pov.lat, pov.lng);
+      let bd = Infinity;
+      for (const ci of Net.isos) { const x = S.byIso.get(ci); if (!x) continue; const d = angDist2(c, unitVec(x.lat, x.lng)); if (d < bd) { bd = d; iso = ci; } }
+    }
+  }
+  if (iso !== labelIso) {
+    labelBox.innerHTML = ""; labelEls = [];
+    labelIso = iso;
+    if (iso) S.codes.forEach((code, k) => { const sp = document.createElement("span"); sp.textContent = S.nodeMeta.get(code).name; labelBox.appendChild(sp); labelEls.push(sp); });
+  }
+  if (!iso) return;
+  const base = S.nodeIdx.get(iso), cam = globe.camera(), v = new THREE.Vector3();
+  labelEls.forEach((sp, k) => {
+    const i = base + k;
+    const on = S.families.has(DIM_ORDER[Net.dim[i]]);
+    v.set(Net.P[i * 3], Net.P[i * 3 + 1], Net.P[i * 3 + 2]);
+    const front = v.dot(cam.position) / v.length() > R * 0.95;
+    if (!on || !front) { sp.style.display = "none"; return; }
+    v.project(cam);
+    sp.style.display = ""; sp.style.left = ((v.x + 1) / 2 * innerWidth) + "px"; sp.style.top = ((1 - v.y) / 2 * innerHeight) + "px";
+  });
+}
+
+const tip = $("#tooltip");
+let hoverRaf = 0;
+document.addEventListener("pointermove", (ev) => {
+  if (ev.target.closest && ev.target.closest(".panel")) { tip.hidden = true; return; }
+  cancelAnimationFrame(hoverRaf);
+  hoverRaf = requestAnimationFrame(() => hover(ev.clientX, ev.clientY));
+});
+function hover(mx, my) {
+  if (!S.data || !Net.N) return;
+  const k = Events.pick(mx, my, 9);
+  let html = "";
+  if (k >= 0) {
+    const e = Events.evs[k];
+    html = `<b>${esc(e.kind)}</b> · ${esc(fmtTime(e.last_seen || e.first_seen))}<br>${esc(e.title).slice(0, 140)}<br>
+      <span class="mono">影响分 ${e.impact.toFixed(3)}</span>`;
+  } else if (globe.pointOfView().altitude < 1.3) {
+    const i = Net.pick(mx, my, 8);
+    if (i >= 0) {
+      const { iso, code } = Net.nodeInfo(i), c = S.byIso.get(iso), m = S.nodeMeta.get(code);
+      const x = c && c.x[code] != null ? c.x[code] : null;
+      html = `<b>${esc(m.name)}</b> · ${esc(c ? c.name : iso)}<br><span class="mono">活跃度 ${Net.act[i].toFixed(2)}${x != null ? `，状态值 ${x.toFixed(2)}` : ""}</span><br>
+        <span style="color:var(--ink-2)">${esc(m.dimension)} · 点击看它的连线</span>`;
+    }
+  }
+  if (!html) { tip.hidden = true; document.body.style.cursor = ""; return; }
+  tip.innerHTML = html; tip.hidden = false; document.body.style.cursor = "pointer";
+  const w = tip.offsetWidth, h = tip.offsetHeight;
+  tip.style.left = Math.min(innerWidth - w - 8, mx + 14) + "px"; tip.style.top = Math.min(innerHeight - h - 8, my + 14) + "px";
+}
+$("#globe").addEventListener("click", (ev) => {
+  if (!S.data) return;
+  const k = Events.pick(ev.clientX, ev.clientY, 9);
+  if (k >= 0) { openEvent(Events.evs[k], false); return; }
+  if (globe.pointOfView().altitude < 1.3) {
+    const i = Net.pick(ev.clientX, ev.clientY, 8);
+    if (i >= 0) { const n = Net.nodeInfo(i); S.view = { kind: "node", iso: n.iso, code: n.code }; Net.refreshEdgeStyle(); renderDetail(); }
+  }
+}, true);
+
+// ------------------------------------------------------------------ 面板
+function buildUI() {
+  const sel = $("#target-select");
+  sel.innerHTML = S.data.targets.map((t) => `<option value="${t.id}">${esc(t.short)}</option>`).join("");
+  sel.value = S.target;
+  const setPlain = () => { const t = S.data.targets.find((t) => t.id === S.target); $("#target-plain").textContent = t ? t.plain : ""; };
+  setPlain();
+  sel.addEventListener("change", () => { S.target = sel.value; setPlain(); applyFill(); renderDetail(); });
+  const counts = {};
+  S.data.network.nodes.forEach((n) => { counts[n.dimension] = (counts[n.dimension] || 0) + 1; });
+  const chips = $("#family-chips");
+  chips.innerHTML = DIM_ORDER.filter((d) => counts[d]).map((d) =>
+    `<button type="button" class="chip" aria-pressed="true" data-dim="${d}" style="--c:${DIM_COLORS[d]}"><i></i>${d}<small>${counts[d]}</small></button>`).join("");
+  chips.addEventListener("click", (ev) => {
+    const b = ev.target.closest(".chip"); if (!b) return;
+    const d = b.dataset.dim;
+    if (S.families.has(d)) S.families.delete(d); else S.families.add(d);
+    b.setAttribute("aria-pressed", S.families.has(d)); Net.refreshEdgeStyle();
+  });
+  const setAll = (on) => { S.families = new Set(on ? DIM_ORDER : []); chips.querySelectorAll(".chip").forEach((b) => b.setAttribute("aria-pressed", on)); Net.refreshEdgeStyle(); };
+  $("#family-all").onclick = () => setAll(true); $("#family-none").onclick = () => setAll(false);
+  const bind = (id, key, fn) => { const el = $(id); el.checked = S.layers[key]; el.onchange = () => { S.layers[key] = el.checked; fn(); }; };
+  bind("#t-fill", "fill", applyFill);
+  bind("#t-net", "net", () => Net.refreshEdgeStyle());
+  bind("#t-events", "events", () => Events.applyVisibility());
+  bind("#t-rotate", "rotate", () => { globe.controls().autoRotate = S.layers.rotate; });
+  const ctl = $("#controls");
+  if (innerWidth < 760) ctl.classList.add("collapsed");
+  $("#controls-toggle").onclick = () => { ctl.classList.toggle("collapsed"); $("#controls-toggle").setAttribute("aria-expanded", !ctl.classList.contains("collapsed")); };
+  $("#detail").addEventListener("click", (ev) => {
+    const a = ev.target.closest("[data-go]"); if (!a) return;
+    const [kind, v1, v2] = a.dataset.go.split("|");
+    Net.stopCascade();
+    if (kind === "overview") { S.view = { kind: "overview" }; Net.refreshEdgeStyle(); applyFill(); }
+    else if (kind === "country") { selectCountry(v1, true); return; }
+    else if (kind === "event") { const e = S.data.events.find((x) => x.id === v1); if (e) { openEvent(e, true); return; } }
+    else if (kind === "node") { S.view = { kind: "node", iso: v1, code: v2 }; Net.refreshEdgeStyle(); }
+    renderDetail();
+  });
+}
+
+function openEvent(e, fly) {
+  const path = Net.startCascade(e);
+  S.view = { kind: "event", ev: e, iso: S.view.iso, path };
+  if (fly) globe.pointOfView({ lat: e.lat, lng: e.lon, altitude: 0.7 }, 1200);
+  globe.controls().autoRotate = false; S.layers.rotate = false; $("#t-rotate").checked = false;
+  renderDetail();
+}
+
+function selectCountry(iso, fly) {
+  Net.stopCascade();
+  const c = S.byIso.get(iso); if (!c) return;
+  S.view = { kind: "country", iso };
+  if (fly) globe.pointOfView({ lat: c.lat, lng: c.lng, altitude: 0.75 }, 1300);
+  globe.controls().autoRotate = false; S.layers.rotate = false; $("#t-rotate").checked = false;
+  applyFill(); Net.refreshEdgeStyle(); renderDetail();
+}
+
+function seedNode(family) {
+  const f = family || "";
+  if (f === "violence" || f === "mass_violence") return "CON";
+  if (f === "posture") return "POS";
+  if (f === "threat" || f === "coercion") return "GRY";
+  if (f === "protest") return "UNR";
+  if (f === "sanction") return "SANC";
+  if (f === "agreement" || f === "cooperation") return "DIP";
+  if (f === "natural:DR") return "CLIM";
+  if (f.startsWith("natural")) return "HAZ";
+  return "CON";
+}
+
+function targetOf(id) { return S.data.targets.find((t) => t.id === id); }
+
+function renderDetail() {
+  const box = $("#detail-body"), v = S.view, d = S.data;
+  $("#detail").classList.toggle("hidden-mobile", v.kind === "overview");
+  if (v.kind === "country") box.innerHTML = countryHTML(S.byIso.get(v.iso));
+  else if (v.kind === "event") box.innerHTML = eventHTML(v.ev);
+  else if (v.kind === "node") box.innerHTML = nodeHTML(v.iso, v.code);
+  else box.innerHTML = overviewHTML();
+}
+
+function overviewHTML() {
+  const d = S.data, t = targetOf(S.target);
+  const ranked = d.countries.filter((c) => typeof c.p[S.target] === "number").sort((a, b) => b.p[S.target] - a.p[S.target]).slice(0, 10);
+  const f = d.status.forecast;
+  let h = `<h3>全球态势</h3><p class="sub">${esc(t.short)}：概率最高的 10 个国家</p>`;
+  if (ranked.length) {
+    h += `<div class="bars" style="margin-top:10px">` + ranked.map((c) =>
+      `<div class="bar" data-go="country|${c.iso3}" style="cursor:pointer"><span>${esc(c.name)}</span><i style="--w:${(c.p[S.target] * 100).toFixed(1)}%"></i><span>${pct(c.p[S.target])}</span></div>`).join("") + `</div>
+      <p class="note"><span class="tag infer">模型推断</span> ${esc(t.skill)}</p>`;
+  } else h += `<p class="note">还没有统计层的预测。在 Mac 上运行 <code>python -m geosponge.model issue</code> 后重建。</p>`;
+  const evs = (d.events || []).slice(0, 8);
+  h += `<h4>影响最大的事件</h4>` + (evs.length ? evs.map(evRow).join("") : `<p class="note">还没有事件快照。运行抓取管道后重建。</p>`);
+  const act = Net.dormantList ? Net.dormantList.length : 0;
+  h += `<h4>网络状态</h4><p class="note">已接通的休眠连线 ${act} 条。${d.status.fcm_engine ? "" : "节点数值目前来自冲突概率和事件冲击，完整推演要等第 2 期 FCM 引擎上线。"}</p>`;
+  if (f) h += `<p class="note">预测批次 ${esc(f.run_id)}，模型 ${esc(f.model)} ${esc(f.model_version || "")}，共 ${f.n} 条，全部留档可复盘。</p>`;
+  if (d.status.events && d.status.events.attribution) h += `<p class="note">事件数据来源：${esc(d.status.events.attribution)}</p>`;
+  return h;
+}
+
+function evRow(e) {
+  return `<div class="ev" data-go="event|${esc(e.id)}"><div class="ev-meta"><span style="color:${FAMILY_COLORS[e.family] || FAMILY_COLORS[e.family.split(":")[0]] || "#ccc"}">● ${esc(e.kind)}</span>
+    <span>${esc(fmtTime(e.last_seen || e.first_seen))}</span><span>影响 ${e.impact.toFixed(3)}</span></div><div class="ev-title">${esc(e.title).slice(0, 120)}</div></div>`;
+}
+
+function countryHTML(c) {
+  if (!c) return overviewHTML();
+  const t = targetOf(S.target), p = c.p[S.target];
+  let h = `<button class="back" data-go="overview" type="button">← 全球</button>
+    <h3 style="margin-top:8px">${esc(c.name)}</h3><p class="sub">${esc(c.name_en)}${c.nuclear ? " · 拥有核武器" : ""}</p>`;
+  if (typeof p === "number") {
+    h += `<div class="big"><b>${pct(p)}</b><span>${esc(t.short)}</span></div>
+      <p class="note">${esc(t.plain)}。<span class="tag infer">模型推断</span></p><p class="note">${esc(t.skill)}</p>`;
+    h += `<h4>其他问题</h4><div class="kv">` + S.data.targets.filter((x) => x.id !== S.target && typeof c.p[x.id] === "number")
+      .map((x) => `<span>${esc(x.short)}</span><span>${pct(c.p[x.id])}</span>`).join("") + `</div>`;
+    const t05 = c.p.T05_intensity_3m, cls = S.data.status.forecast && S.data.status.forecast.t05_classes;
+    if (Array.isArray(t05) && cls) {
+      h += `<h4>未来 3 个月死亡人数分布</h4><div class="bars">` + t05.map((q, i) =>
+        `<div class="bar"><span>${esc(cls[i])} 人</span><i style="--w:${(q * 100).toFixed(1)}%;--c:${i >= 3 ? "#ff5a3c" : i >= 2 ? "#e07a3a" : "#7f8c99"}"></i><span>${pct(q)}</span></div>`).join("") + `</div>`;
+    }
+  } else h += `<p class="note">这个国家暂无统计层预测。</p>`;
+  const xs = Object.entries(c.x).filter(([k, v]) => Math.abs(v) > 0.01).sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 10);
+  if (xs.length) {
+    h += `<h4>被拉动的因素</h4><div class="factor-list">` + xs.map(([k, v]) => {
+      const m = S.nodeMeta.get(k); if (!m) return "";
+      return `<div class="factor" data-go="node|${c.iso3}|${k}" style="cursor:pointer;--c:${DIM_COLORS[m.dimension]}"><i></i><span>${esc(m.name)}</span><span>${v > 0 ? "+" : ""}${v.toFixed(2)}</span></div>`;
+    }).join("") + `</div><p class="note">冲突烈度、政权稳定由统计层概率换算，其余来自近期事件的冲击。点因素看它的连线和权重。</p>`;
+  }
+  const dl = (Net.dormantList || []).filter((x) => x.iso === c.iso3);
+  if (dl.length) h += `<h4>已接通的休眠连线</h4><div style="display:grid;gap:6px">` + dl.map((x) =>
+    `<div class="dorm"><b>${esc(x.id)} ${esc(x.edge)}${x.from ? `（来自 ${esc((S.byIso.get(x.from) || {}).name || x.from)}）` : ""}</b>${esc(x.meaning)} <span class="tag ${tagCls(x.label)}">${esc(x.label)}</span></div>`).join("") + `</div>`;
+  const evs = (S.data.events || []).filter((e) => e.iso3 === c.iso3 || e.actor1 === c.iso3 || e.actor2 === c.iso3).slice(0, 6);
+  if (evs.length) h += `<h4>相关事件</h4>` + evs.map(evRow).join("");
+  return h;
+}
+
+function tagCls(label) { return /事实/.test(label) ? "fact" : /主观/.test(label) ? "subj" : "infer"; }
+
+function nodeHTML(iso, code) {
+  const c = S.byIso.get(iso), m = S.nodeMeta.get(code); if (!m) return overviewHTML();
+  const x = c && c.x[code] != null ? c.x[code] : null;
+  const edges = S.data.network.edges;
+  const out = edges.filter((e) => e.s === code).sort((a, b) => Math.abs(b.w) - Math.abs(a.w));
+  const inc = edges.filter((e) => e.t === code).sort((a, b) => Math.abs(b.w) - Math.abs(a.w));
+  const row = (e, other) => { const o = S.nodeMeta.get(other);
+    return `<div class="edge-row" data-go="node|${iso}|${other}" style="cursor:pointer" title="${esc(e.basis)}"><span><i style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${DIM_COLORS[o.dimension]}"></i> ${esc(o.name)}
+      <span class="tag ${tagCls(e.label)}">${esc(e.label)}</span>${e.sd ? ` <span class="tag subj">随状态变 ${esc(e.sd)}</span>` : ""}</span>
+      <b class="${e.w >= 0 ? "pos" : "neg"}">${e.w >= 0 ? "+" : ""}${e.w.toFixed(2)}</b></div>`; };
+  let h = `<button class="back" data-go="country|${iso}" type="button">← ${esc(c ? c.name : iso)}</button>
+    <h3 style="margin-top:8px"><span style="color:${DIM_COLORS[m.dimension]}">●</span> ${esc(m.name)}</h3>
+    <p class="sub">${esc(m.dimension)} · ${esc(c ? c.name : iso)}${x != null ? ` · 当前值 ${x.toFixed(2)}` : ""}</p>
+    ${m.definition ? `<p class="note">${esc(m.definition)}${m.positive_means ? `。${esc(m.positive_means)}` : ""}</p>` : ""}
+    <p class="note">管子越粗权重越大；<span class="pos">正号</span>表示推高，<span class="neg">负号</span>表示压低。数值是专家初值，尚未回测校准 <span class="tag subj">主观</span></p>
+    <h4>它影响谁（${out.length}）</h4>${out.map((e) => row(e, e.t)).join("") || `<p class="note">无</p>`}
+    <h4>谁影响它（${inc.length}）</h4>${inc.map((e) => row(e, e.s)).join("") || `<p class="note">无</p>`}`;
+  return h;
+}
+
+function eventHTML(e) {
+  const f = e.factors || {};
+  const names = { severity: "严重度", actor_weight: "当事方分量", geo_criticality: "地理关键度", credibility: "可信度", time_decay: "时间衰减", anomaly: "异常度" };
+  const nm = (iso) => (S.byIso.get(iso) || {}).name || iso || "";
+  let h = `<button class="back" data-go="${S.view.iso ? "country|" + S.view.iso : "overview"}" type="button">← 返回</button>
+    <h3 style="margin-top:8px;font-size:18px">${esc(e.title)}</h3>
+    <p class="sub">${esc(e.kind)} · ${esc(fmtTime(e.first_seen))}${e.last_seen && e.last_seen !== e.first_seen ? " 至 " + esc(fmtTime(e.last_seen)) : ""}</p>
+    <p class="note">${[e.actor1, e.actor2].filter(Boolean).map(nm).join(" → ")}${e.chokepoint ? ` · 涉及要道 ${esc(e.chokepoint)}` : ""}${e.fatalities ? ` · 死亡 ${e.fatalities}` : ""}</p>
+    <p class="note"><span class="tag fact">事实</span> 有媒体或机构报道 · <span class="tag infer">模型推断</span> 影响分</p>
+    <div class="big"><b style="font-size:32px">${e.impact.toFixed(3)}</b><span>影响分 = 下面六项相乘</span></div>
+    <div class="kv" style="margin-top:8px">` + Object.entries(names).map(([k, n]) => `<span>${n}</span><span>${f[k] == null ? "—" : Number(f[k]).toFixed(2)}</span>`).join("") + `</div>
+    <p class="note">来源：${esc(e.sources || "")}${e.n_outlets ? `，${e.n_outlets} 家媒体` : ""}</p>`;
+  if (e.url && /^https?:\/\//.test(e.url)) h += `<p class="note"><a href="${esc(e.url)}" target="_blank" rel="noopener">打开原始报道</a></p>`;
+  const path = S.view.path;
+  if (path && path.steps.length) {
+    const lab = (i) => { const n = Net.nodeInfo(i), c = S.byIso.get(n.iso); return `${esc(S.nodeMeta.get(n.code).name)}<small style="color:var(--ink-3)">·${esc(c ? c.name : n.iso)}</small>`; };
+    h += `<h4>可能的传导路径（地球上正在逐段点亮）</h4><div>` + path.steps.slice(0, 12).map((st) =>
+      `<div class="edge-row"><span>${"　".repeat(st.hop)}${lab(st.from)} → ${lab(st.to)}</span><b class="${st.w >= 0 ? "pos" : "neg"}">${st.w >= 0 ? "+" : ""}${st.w.toFixed(2)}</b></div>`).join("") +
+      `</div><p class="note">按权重从强到弱沿网络展开四步，用来说明冲击可能往哪里走，不是推演结果 <span class="tag subj">解释用</span></p>`;
+  }
+  return h;
+}
+
+window.GeoSponge = { globe: () => globe, select: selectCountry, state: S, net: Net };
+main();
+})();
