@@ -19,7 +19,7 @@ const DIM_COLORS = {
 };
 const DIM_ORDER = Object.keys(DIM_COLORS);
 // 在相邻国家之间按「同一因素」相连的因素：空间上会外溢或传导的那些
-const SPATIAL = ["CON", "UNR", "MIG", "POS", "GRY", "CLIM", "HAZ", "WAT", "HLTH", "FOOD", "ENE", "TRD", "GROW", "CHK"];
+const SPATIAL = ["CON", "UNR", "MIG", "POS", "GRY", "CLIM", "HAZ", "WAT", "HLTH", "FOOD", "ENE", "TRD", "GROW", "CHK", "LOG", "FX"];
 const ENERGY_EXPORTERS = new Set(["RUS", "IRN", "VEN", "SAU", "IRQ", "QAT", "ARE", "KWT", "NOR", "DZA", "NGA", "LBY", "KAZ"]);
 const FAMILY_COLORS = {
   violence: "#ff4d3d", mass_violence: "#ff2a55", posture: "#ff9a3c", threat: "#ffb547", coercion: "#ffb547",
@@ -110,6 +110,7 @@ async function main() {
   $("#loading").hidden = true;
   requestAnimationFrame(loop);
   setInterval(refresh, 60000);
+  setTimeout(() => Story.start(), 1500);
 }
 
 function ingest(d) {
@@ -268,6 +269,7 @@ const Net = {
     this.isos = isos;
     const N = isos.length * K;
     this.N = N; this.K = K;
+    this.kick = new Float32Array(N); this.flights = [];
     this.u = new Float32Array(N * 3); this.P = new Float32Array(N * 3); this.V = new Float32Array(N * 3);
     this.anchor = new Float32Array(N * 3);
     this.act = new Float32Array(N); this.phase = new Float32Array(N); this.omega = new Float32Array(N);
@@ -419,7 +421,7 @@ const Net = {
   buildMeshes() {
     this.tubeMat = new THREE.ShaderMaterial({
       vertexShader: TubeShader.vertex, fragmentShader: TubeShader.fragment, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      uniforms: { uRes: { value: new THREE.Vector2(innerWidth, innerHeight) }, uMinPx: { value: 0.9 }, uMaxPx: { value: 7 },
+      uniforms: { uRes: { value: new THREE.Vector2(innerWidth, innerHeight) }, uMinPx: { value: 0.9 }, uMaxPx: { value: 9 },
                   uTime: { value: 0 }, uLiftMax: { value: 0.22 * R }, uDT: { value: 0.02 } },
     });
     this.tubeSets = [10, 36].map((K, mi) => {
@@ -519,6 +521,7 @@ const Net = {
         if (cs <= now) { width = Math.max(width, 0.25 + 0.6 * aw) * 1.6; alpha = 1; pulse = 1; col.lerp(new THREE.Color("#ffffff"), 0.35); }
         else alpha *= 0.3;
       } else if (this.cascade) alpha *= 0.25;
+      if (Story.active) alpha *= e.mesh === 1 ? 0.12 : 0.35;
       const ts = this.tubeSets[e.mesh], k = e.inst;
       ts.iColor[k * 3] = col.r; ts.iColor[k * 3 + 1] = col.g; ts.iColor[k * 3 + 2] = col.b;
       ts.iWidth[k] = width; ts.iAlpha[k] = Math.min(1, alpha); ts.iPulse[k] = pulse;
@@ -533,8 +536,12 @@ const Net = {
       this.pSize[i] = on ? 2.5 + 9 * this.act[i] : 0;
       this.pAlpha[i] = on ? (0.35 + 0.6 * Math.min(1, this.act[i])) * (selCi >= 0 && this.country[i] !== selCi ? 0.5 : 1) : 0;
     }
+    this.pSize0 = this.pSize.slice(); this.pAlpha0 = this.pAlpha.slice(); this.pColor0 = this.pColor.slice();
     const pg = this.points.geometry;
     pg.attributes.aColor.needsUpdate = pg.attributes.aSize.needsUpdate = pg.attributes.aAlpha.needsUpdate = true;
+    const tn = performance.now() / 1000;
+    for (const f of this.flights || []) if (f.started && !f.done) this.styleFlight(f, tn);
+    this.ambientPool = this.E.filter((e) => e.kind === "fcm" && e.coupling > 0.1 && famOn[e.dimIdx] && S.layers.net);
     this.styleAlt = alt;
   },
 
@@ -545,7 +552,7 @@ const Net = {
     for (let i = 0; i < N; i++) {
       const a = this.act[i];
       const breathe = 1 + 0.28 * Math.sin(t * this.omega[i] + this.phase[i]);
-      const h = BASE_H + 0.085 * Math.pow(a, 1.35) * breathe;
+      const h = BASE_H + 0.085 * Math.pow(a, 1.35) * breathe + 0.16 * this.kick[i];   // 冲击到达时节点被顶起
       const r = R * (1 + h);
       A[i * 3] = u[i * 3] * r; A[i * 3 + 1] = u[i * 3 + 1] * r; A[i * 3 + 2] = u[i * 3 + 2] * r;
     }
@@ -566,6 +573,9 @@ const Net = {
         const c = Math.min(1, e.coupling || 0);
         if (e.len0 > 9) { k = 0.05 * c; rest = e.len0 * (1 - 0.25 * c); }
         else { k = 0.15 + 0.6 * c; rest = e.len0 * (1 - 0.3 * c); }
+        // 被冲击的节点会把相连的节点一起拽起来
+        const kk = Math.max(this.kick[e.i], this.kick[e.j]);
+        if (kk > 0.02 && e.kind === "fcm") { k += 1.4 * kk; rest *= 1 - 0.35 * kk; }
       }
       const i = e.i * 3, j = e.j * 3;
       const dx = P[j] - P[i], dy = P[j + 1] - P[i + 1], dz = P[j + 2] - P[i + 2];
@@ -583,7 +593,70 @@ const Net = {
       if (r < min) { const s = min / r; P[i * 3] *= s; P[i * 3 + 1] *= s; P[i * 3 + 2] *= s; }
     }
     this.points.geometry.attributes.position.needsUpdate = true;
+    this.updateKick(dt);
     this.writeTubes();
+  },
+
+  // 冲击衰减；被冲击的节点变大、变亮
+  updateKick(dt) {
+    const K = this.kick, decay = Math.exp(-dt / 3.2);
+    let any = false;
+    for (let i = 0; i < this.N; i++) {
+      if (K[i] < 0.004) { if (K[i] > 0) { K[i] = 0; any = true; this.restorePoint(i); } continue; }
+      K[i] *= decay; any = true;
+      if (!this.pSize0[i]) continue;
+      this.pSize[i] = this.pSize0[i] + 26 * K[i];
+      this.pAlpha[i] = Math.min(1, this.pAlpha0[i] + K[i]);
+      const w = Math.min(0.6, K[i] * 0.6);
+      for (let c = 0; c < 3; c++) this.pColor[i * 3 + c] = this.pColor0[i * 3 + c] * (1 - w) + w;
+    }
+    if (any) { const a = this.points.geometry.attributes; a.aSize.needsUpdate = a.aAlpha.needsUpdate = a.aColor.needsUpdate = true; }
+  },
+  restorePoint(i) {
+    this.pSize[i] = this.pSize0[i]; this.pAlpha[i] = this.pAlpha0[i];
+    for (let c = 0; c < 3; c++) this.pColor[i * 3 + c] = this.pColor0[i * 3 + c];
+  },
+
+  // 一次「冲击飞行」：亮光从源节点沿管子流到目标节点，到达时目标节点被顶起
+  fly(e, t0, amt, opts = {}) {
+    const f = { e, t0, dur: 1.6, to: opts.reverse ? e.i : e.j, amt, started: false, arrived: false, next: opts.next, tag: opts.tag };
+    this.flights.push(f);
+    return f;
+  },
+  styleFlight(f, t) {
+    const e = f.e, ts = this.tubeSets[e.mesh], k = e.inst;
+    const c = new THREE.Color(e.w < 0 ? "#7cc4ff" : DIM_COLORS[DIM_ORDER[e.dimIdx]]).lerp(new THREE.Color("#ffffff"), 0.3);
+    ts.iColor[k * 3] = c.r; ts.iColor[k * 3 + 1] = c.g; ts.iColor[k * 3 + 2] = c.b;
+    ts.iWidth[k] = Math.max(ts.iWidth[k], f.tag === "demo" ? 0.9 : 0.5);
+    ts.iAlpha[k] = 1; ts.iPulse[k] = 1;
+    ts.iPhase[k] = (((-f.t0 * 0.6) % 1) + 1) % 1;    // 着色器里脉冲速度 0.25+0.35×1 = 0.6，这样光头在 t0 时刚好在源端
+    const a = ts.g.attributes;
+    a.iColor.needsUpdate = a.iWidth.needsUpdate = a.iAlpha.needsUpdate = a.iPulse.needsUpdate = a.iPhase.needsUpdate = true;
+  },
+  tickFlights(t) {
+    let restore = false;
+    for (const f of this.flights) {
+      if (!f.started && t >= f.t0) { f.started = true; this.styleFlight(f, t); }
+      if (f.started && !f.arrived && t >= f.t0 + f.dur) {
+        f.arrived = true;
+        this.kick[f.to] = Math.min(1.3, this.kick[f.to] + f.amt);
+        if (f.next) f.next(f, t);
+      }
+      if (t > f.t0 + f.dur + 1.2) { f.done = true; restore = true; }
+    }
+    if (restore) { this.flights = this.flights.filter((f) => !f.done); this.refreshEdgeStyle(); }
+  },
+  outEdges(n) {
+    if (!this.out) {
+      this.out = new Map();
+      for (const e of this.E) {
+        if (e.kind === "dormant" && !this.dormantOn.has(e.key)) continue;
+        if (!this.out.has(e.i)) this.out.set(e.i, []);
+        this.out.get(e.i).push(e);
+        if (e.kind !== "fcm" && e.kind !== "transmit") { if (!this.out.has(e.j)) this.out.set(e.j, []); this.out.get(e.j).push({ ...e, i: e.j, j: e.i, ref: e }); }
+      }
+    }
+    return this.out.get(n) || [];
   },
 
   writeTubes() {
@@ -621,15 +694,7 @@ const Net = {
     const iso = ev.iso3 || ev.actor2 || ev.actor1;
     const seed = this.idx(iso, seedCode);
     if (seed < 0) { this.cascade = null; return null; }
-    if (!this.out) {
-      this.out = new Map();
-      for (const e of this.E) {
-        if (e.kind === "dormant" && !this.dormantOn.has(e.key)) continue;
-        if (!this.out.has(e.i)) this.out.set(e.i, []);
-        this.out.get(e.i).push(e);
-        if (e.kind !== "fcm" && e.kind !== "transmit") { if (!this.out.has(e.j)) this.out.set(e.j, []); this.out.get(e.j).push({ ...e, i: e.j, j: e.i, ref: e }); }
-      }
-    }
+    this.outEdges(seed);
     const t0 = performance.now() / 1000 + 0.3, HOP = 0.9, at = new Map(), steps = [];
     let frontier = [{ n: seed, s: 1 }]; const seen = new Set([seed]);
     for (let hop = 0; hop < 4 && frontier.length; hop++) {
@@ -650,6 +715,103 @@ const Net = {
     return { seed, steps };
   },
   stopCascade() { if (this.cascade) { this.cascade = null; this.refreshEdgeStyle(); } },
+};
+
+// ------------------------------------------------------------------ 平时的冲击流动
+// 不用点：每隔一会儿从活跃的因素里挑一条耦合强的管子放出一道冲击，到达后有一定概率继续往下游走，
+// 这样随时能看到「一个因素拉动另一个」的链条。强度按 耦合×活跃度 抽样，只是示意。
+const Ambient = {
+  nextAt: 0,
+  tick(t) {
+    if (Story.active || Net.cascade || !S.layers.net || document.hidden) return;
+    if (t < this.nextAt || Net.flights.length > 14) return;
+    this.nextAt = t + 0.55 + Math.random() * 0.5;
+    const pool = Net.ambientPool || [];
+    if (!pool.length) return;
+    let tot = 0; for (const e of pool) tot += e.coupling * (0.3 + Net.act[e.i]);
+    let r = Math.random() * tot, pick = pool[0];
+    for (const e of pool) { r -= e.coupling * (0.3 + Net.act[e.i]); if (r <= 0) { pick = e; break; } }
+    this.launch(pick, t, 0, 0.55);
+  },
+  launch(e, t, depth, amt) {
+    Net.fly(e, t, amt, { next: (f, ta) => {
+      if (depth >= 3 || Math.random() > 0.7) return;
+      const outs = Net.outEdges(f.to).filter((x) => x.kind === "fcm" && Math.abs(x.w) * (0.3 + Net.act[x.i]) > 0.05);
+      if (!outs.length) return;
+      outs.sort((a, b) => Math.abs(b.w) - Math.abs(a.w));
+      const nx = outs[Math.floor(Math.random() * Math.min(3, outs.length))];
+      this.launch(nx, ta + 0.1, depth + 1, amt * 0.8);
+    } });
+  },
+};
+
+// ------------------------------------------------------------------ 传导演示（打开页面自动播放一次）
+// 假设情景，用来说明网是怎么连的：每一步都用因素清单里真实存在的一条边，字幕里的依据取自 edges.csv。
+const STORY = {
+  iso: "EGY",
+  head: "演示：假设埃及遭遇严重干旱，看冲击怎样沿因素网一步步传开（示意，不是预测）",
+  steps: [
+    { at: 2.2, hops: [["CLIM", "FOOD"]] },
+    { at: 5.0, hops: [["CLIM", "LOG"]] },
+    { at: 7.8, hops: [["LOG", "TRD"], ["LOG", "FOOD"]] },
+    { at: 10.6, hops: [["LOG", "FX"], ["FOOD", "FX"]] },
+    { at: 13.4, hops: [["FX", "FOOD"], ["FOOD", "UNR"], ["FX", "DEBT"]], note: "回路：本币贬值又推高进口粮价，粮价再消耗外汇，越拉越紧" },
+    { at: 16.4, spill: ["FX", "FOOD", "LOG", "UNR"], note: "压力沿地理和贸易关系传到邻国的同类因素" },
+  ],
+  end: 22,
+};
+const Story = {
+  active: false,
+  start() {
+    if (!S.data || Net.idx(STORY.iso, "CLIM") < 0) return;
+    Net.stopCascade();
+    this.active = true; this.t0 = performance.now() / 1000; this.k = 0;
+    const c = S.byIso.get(STORY.iso);
+    globe.controls().autoRotate = false;
+    globe.pointOfView({ lat: c.lat - 2.5, lng: c.lng, altitude: 0.34 }, 1600);
+    $("#story").hidden = false; $("#story-head").textContent = STORY.head; $("#story-steps").innerHTML = "";
+    Net.refreshEdgeStyle();
+    setTimeout(() => { if (this.active) Net.kick[Net.idx(STORY.iso, "CLIM")] = 1.2; }, 1200);
+  },
+  stop() {
+    if (!this.active) return;
+    this.active = false; $("#story").hidden = true;
+    globe.controls().autoRotate = S.layers.rotate;
+    Net.refreshEdgeStyle();
+  },
+  edgeMeta(sCode, tCode) { return S.data.network.edges.find((e) => e.s === sCode && e.t === tCode); },
+  tick(t) {
+    if (!this.active) return;
+    const el = t - this.t0;
+    while (this.k < STORY.steps.length && el >= STORY.steps[this.k].at) { this.run(STORY.steps[this.k], this.k, t); this.k++; }
+    if (el > STORY.end) this.stop();
+  },
+  run(step, k, t) {
+    const lines = [];
+    if (step.hops) for (const [a, b] of step.hops) {
+      const i = Net.idx(STORY.iso, a), j = Net.idx(STORY.iso, b);
+      const e = Net.E.find((x) => x.kind === "fcm" && x.i === i && x.j === j);
+      const m = this.edgeMeta(a, b);
+      if (!e || !m) continue;
+      Net.fly(e, t, 0.9, { tag: "demo" });
+      const tag = m.label.startsWith("事实") ? "fact" : m.label === "主观" ? "subj" : "infer";
+      lines.push(`<b>${esc(S.nodeMeta.get(a).name)} → ${esc(S.nodeMeta.get(b).name)}</b>
+        <span class="mono ${m.w < 0 ? "neg" : "pos"}">${m.w > 0 ? "+" : ""}${m.w.toFixed(2)}</span>
+        <span class="tag ${tag}">${esc(m.label)}</span><br><small>${esc(m.basis.split(/[；。]/)[0])}</small>`);
+    }
+    if (step.spill) {
+      for (const code of step.spill) {
+        const i = Net.idx(STORY.iso, code);
+        for (const e of Net.E) if (e.kind === "spatial" && (e.i === i || e.j === i)) Net.fly(e, t + Math.random() * 0.6, 0.7, { tag: "demo", reverse: e.j === i });
+      }
+      const c = S.byIso.get(STORY.iso);
+      globe.pointOfView({ lat: c.lat - 4, lng: c.lng + 4, altitude: 0.95 }, 2200);
+    }
+    const li = document.createElement("li");
+    li.innerHTML = (step.note ? `<p class="story-note">${esc(step.note)}</p>` : "") + lines.join("<br>");
+    const box = $("#story-steps"); box.appendChild(li);
+    while (box.children.length > 1) box.removeChild(box.firstChild);
+  },
 };
 
 // ------------------------------------------------------------------ 事件
@@ -726,6 +888,7 @@ function loop(now) {
   const scale = innerHeight * 0.5 * globe.camera().projectionMatrix.elements[5] * 0.06;
   Net.pointMat.uniforms.uScale.value = scale;
   if (Events.mat) Events.mat.uniforms.uScale.value = scale * 0.8;
+  Story.tick(t); Ambient.tick(t); Net.tickFlights(t);
   Net.step(t, dt);
   updateLabels(alt);
   document.body.classList.toggle("globe-far", alt > 1.4);   // 远看时要道只留菱形，不写名字
@@ -736,7 +899,8 @@ const labelBox = $("#node-labels");
 let labelIso = null, labelEls = [];
 function updateLabels(alt) {
   let iso = null;
-  if (alt < 0.75 && S.layers.net) {
+  if (Story.active && alt < 0.8) iso = STORY.iso;
+  else if (alt < 0.75 && S.layers.net) {
     if (S.view.iso) iso = S.view.iso;
     else {
       const pov = globe.pointOfView(), c = unitVec(pov.lat, pov.lng);
@@ -752,7 +916,8 @@ function updateLabels(alt) {
   if (!iso) return;
   // 标签去重叠：按节点活跃度从高到低摆放，和已摆好的标签相撞就不显示
   const base = S.nodeIdx.get(iso), cam = globe.camera(), v = new THREE.Vector3();
-  const order = labelEls.map((_, k) => k).sort((a, b) => Net.act[base + b] - Net.act[base + a]);
+  const score = (k) => Net.act[base + k] + 4 * Net.kick[base + k];
+  const order = labelEls.map((_, k) => k).sort((a, b) => score(b) - score(a));
   const placed = [];
   for (const k of order) {
     const sp = labelEls[k], i = base + k;
@@ -767,6 +932,8 @@ function updateLabels(alt) {
     placed.push([bx, by, w, h]);
     sp.style.display = ""; sp.style.left = x + "px"; sp.style.top = y + "px";
     sp.style.color = DIM_COLORS[DIM_ORDER[Net.dim[i]]];
+    const kk = Net.kick[i];
+    sp.classList.toggle("hit", kk > 0.15);
   }
 }
 
@@ -835,6 +1002,8 @@ function buildUI() {
   bind("#t-net", "net", () => Net.refreshEdgeStyle());
   bind("#t-events", "events", () => Events.applyVisibility());
   bind("#t-choke", "choke", buildChokepoints);
+  $("#story-play").onclick = () => Story.start();
+  $("#story-skip").onclick = () => Story.stop();
   bind("#t-rotate", "rotate", () => { globe.controls().autoRotate = S.layers.rotate; });
   const ctl = $("#controls");
   if (innerWidth < 760) ctl.classList.add("collapsed");
@@ -852,6 +1021,7 @@ function buildUI() {
 }
 
 function openEvent(e, fly) {
+  Story.stop();
   const path = Net.startCascade(e);
   S.view = { kind: "event", ev: e, iso: S.view.iso, path };
   if (fly) globe.pointOfView({ lat: e.lat, lng: e.lon, altitude: 0.7 }, 1200);
@@ -860,6 +1030,7 @@ function openEvent(e, fly) {
 }
 
 function selectCountry(iso, fly) {
+  Story.stop();
   Net.stopCascade();
   const c = S.byIso.get(iso); if (!c) return;
   S.view = { kind: "country", iso };

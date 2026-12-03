@@ -124,6 +124,22 @@ select {
 }
 .tooltip b { font-weight: 500; }
 .tooltip .mono { font-family: var(--font-data); }
+.play { width: 100%; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--accent); background: rgba(255, 122, 69, 0.12);
+  color: #ffd2bd; cursor: pointer; font-size: 13px; }
+.play:hover { background: rgba(255, 122, 69, 0.22); }
+.story { left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom, 0px)); z-index: 7;
+  width: min(620px, calc(100% - 32px - 620px)); min-width: min(420px, calc(100% - 32px)); padding: 12px 16px; display: grid; gap: 6px; }
+.story-head { margin: 0; font-size: 13px; color: var(--ink-2); }
+.story-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 13.5px; }
+.story-steps li { animation: storyIn 0.5s ease-out; }
+.story-steps li:not(:last-child) { opacity: 0.5; }
+.story-steps small { color: var(--ink-2); font-size: 12px; }
+.story-steps .mono { font-family: var(--font-data); margin-left: 6px; }
+.story-steps .tag { margin-left: 4px; }
+.story-note { margin: 0 0 2px; color: #ffd2a0; }
+.story .link { justify-self: end; }
+@keyframes storyIn { from { opacity: 0; transform: translateY(6px); } }
+#node-labels span.hit { font-size: 13px; font-weight: 700; opacity: 1; }
 .choke { display: flex; align-items: center; gap: 5px; transform: translate(-5px, -50%); pointer-events: auto; cursor: help;
   font-size: 11px; color: #bfe6ff; text-shadow: 0 0 4px #000, 0 0 2px #000; white-space: nowrap; }
 .choke i { width: 7px; height: 7px; transform: rotate(45deg); border: 1.5px solid #8fd3ff; background: rgba(10, 20, 32, 0.8);
@@ -167,4 +183,5 @@ select {
     width: auto; max-height: 52%; z-index: 7; }
   .detail:empty, .detail.hidden-mobile { display: none; }
 }
-@media (prefers-reduced-motion: reduce) { .pulse { animation: none; } }
+@media (max-width: 760px) { .story { bottom: auto; top: calc(64px + env(safe-area-inset-top, 0px)); width: calc(100% - 32px); min-width: 0; } }
+@media (prefers-reduced-motion: reduce) { .pulse, .story-steps li { animation: none; } }
