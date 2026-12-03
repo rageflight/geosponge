@@ -107,7 +107,12 @@ function ingest(d) {
   parts.push(ev ? `事件更新于 ${fmtTime(ev.as_of)}` : "事件：暂无");
   parts.push(`因素 ${d.status.factors.n_nodes} 个、权重 ${d.status.factors.n_edges} 条`);
   $("#status-line").textContent = parts.join(" · ");
-  if (d.status.example) $("#status-line").textContent = "【示例数据，不是真实预测】 " + $("#status-line").textContent;
+  if (d.status.example && !$("#example-banner")) {
+    const bn = document.createElement("div");
+    bn.id = "example-banner"; bn.className = "example-banner";
+    bn.textContent = "示例数据：下面的概率和事件是为演示界面编的，格式与真实输出一致，不代表任何真实预测";
+    document.body.appendChild(bn);
+  }
 }
 
 async function refresh() {
