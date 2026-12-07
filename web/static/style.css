@@ -187,3 +187,13 @@ select {
 @media (prefers-reduced-motion: reduce) { .pulse, .story-steps li { animation: none; } }
 .loading.stuck .pulse { display: none; }
 .loading.stuck p { max-width: 28em; text-align: center; line-height: 1.6; padding: 0 16px; }
+
+/* 没有 WebGL 时的 2D 保底画法 */
+.flat-canvas { position: absolute; inset: 0; display: block; cursor: grab; }
+.flat-canvas:active { cursor: grabbing; }
+.flat-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.flat-overlay > * { pointer-events: auto; }
+.flat-banner { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 6; max-width: min(640px, calc(100vw - 32px));
+  padding: 6px 12px; border-radius: 8px; background: rgba(12, 22, 34, 0.88); border: 1px solid rgba(143, 211, 255, 0.35);
+  color: var(--ink-2); font-size: 12px; line-height: 1.5; text-align: center; pointer-events: none; }
+@media (max-width: 760px) { .flat-banner { bottom: calc(120px + env(safe-area-inset-bottom, 0px)); } }

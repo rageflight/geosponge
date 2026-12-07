@@ -99,11 +99,8 @@ async function main() {
   } catch (e) {
     S.data = null;
   }
-  if (!hasWebGL()) {
-    $("#loading-text").textContent = "这个浏览器没有开启 3D 图形（WebGL），地球无法显示。请换用最新版 Chrome、Edge 或 Safari，并打开硬件加速。";
-    $("#loading").classList.add("stuck");
-    return;
-  }
+  // 没有 WebGL（浏览器关了硬件加速、或在受限的预览环境里）时自动换成 Canvas 2D 保底画法，功能相同、画面简化
+  S.flat = !hasWebGL() || /[?&]flat=1/.test(location.search);
   try { initGlobe(); }
   catch (e) {
     $("#loading-text").textContent = "地球初始化失败：" + e.message;
@@ -160,7 +157,15 @@ async function refresh() {
 let globe;
 function initGlobe() {
   const el = $("#globe");
-  try { globe = new Globe(el, { rendererConfig: { antialias: true } }); }
+  if (S.flat) {
+    globe = new window.FlatGlobe(el);
+    document.body.classList.add("flat-mode");
+    const bn = document.createElement("div");
+    bn.className = "flat-banner";
+    bn.textContent = "简化画面：这个浏览器没有开启 3D 图形（WebGL），已换成 2D 画法，内容和互动相同。打开浏览器的硬件加速可看完整 3D 版。";
+    document.body.appendChild(bn);
+  }
+  else try { globe = new Globe(el, { rendererConfig: { antialias: true } }); }
   catch (e) { globe = Globe({ rendererConfig: { antialias: true } })(el); }
   globe
     .backgroundColor("#05080d")
@@ -938,6 +943,7 @@ function loop(now) {
   if (Events.mat) Events.mat.uniforms.uScale.value = scale * 0.8;
   Story.tick(t); Ambient.tick(t); Net.tickFlights(t);
   Net.step(t, dt);
+  if (S.flat) globe.render(Net, S);
   updateLabels(alt);
   document.body.classList.toggle("globe-far", alt > 1.4);   // 远看时要道只留菱形，不写名字
   requestAnimationFrame(loop);
@@ -1212,6 +1218,7 @@ function eventHTML(e) {
   return h;
 }
 
-window.GeoSponge = { globe: () => globe, select: selectCountry, state: S, net: Net };
+window.GeoSponge = { globe: () => globe, select: selectCountry, state: S, net: Net, events: () => Events,
+  hit: (mx, my) => Events.pick(mx, my, 9) >= 0 || (globe.pointOfView().altitude < 1.3 && Net.pick(mx, my, 8) >= 0) };
 main();
 })();
