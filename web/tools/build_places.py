@@ -113,7 +113,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache", type=Path, default=Path("/tmp/geosponge-geo"))
     a = ap.parse_args(argv)
-    geo = json.loads((STATIC / "data" / "countries.geojson").read_text())
+    geo = json.loads((STATIC / "data" / "countries.json").read_text())
     feats = [f for f in geo["features"] if f["properties"].get("iso3")]
     shapes = [clean(shape(f["geometry"])) for f in feats]
     isos = [f["properties"]["iso3"] for f in feats]

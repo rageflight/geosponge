@@ -64,7 +64,7 @@ web/
   static/
     index.html  style.css  app.js
     vendor/globe-three.min.js   globe.gl 2.46.2 + three 0.187.0 本地打包（MIT），不依赖 CDN
-    data/countries.geojson      Natural Earth 110m（公有领域），加了 ISO3、中文名、标注点；克里米亚按联合国立场划归乌克兰
+    data/countries.json      Natural Earth 110m（公有领域），加了 ISO3、中文名、标注点；克里米亚按联合国立场划归乌克兰
     data/places.json            每国每个因素的位置、规则和来源
   tests/test_build.py
 ```

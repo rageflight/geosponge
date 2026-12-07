@@ -219,7 +219,7 @@ def build(out: Path | None = None, var: Path | None = None, phase1: Path | None 
     var = var or var_dir()
     phase1 = phase1 or GEOSPONGE_DIR / "phase1"
     out = out or STATIC / "data" / "live.json"
-    geo = json.loads((STATIC / "data" / "countries.geojson").read_text(encoding="utf-8"))
+    geo = json.loads((STATIC / "data" / "countries.json").read_text(encoding="utf-8"))
     names = {f["properties"]["iso3"]: f["properties"]["name_zh"] for f in geo["features"]
              if f["properties"].get("iso3")}
 

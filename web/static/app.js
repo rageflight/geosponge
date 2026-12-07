@@ -1,5 +1,5 @@
 /* GeoSponge 张力地球：前端。
- * 数据：data/live.json（由 python -m geosponge.web build 生成）、data/countries.geojson、data/places.json
+ * 数据：data/live.json（由 python -m geosponge.web build 生成）、data/countries.json、data/places.json
  * 渲染：globe.gl 画地球和国家着色；因素网是自写的 three.js 层：
  *   - 节点 = 每块国土上的全部因素（v0.5 为 44 个），放在与它有关的真实地点（规则和数据来源见 places.json 与 web/tools/build_places.py）
  *   - 管子 = 因素之间的边：颜色 = 源因素的类别，粗细 = 权重
@@ -80,9 +80,16 @@ async function getJSON(url) {
   return r.json();
 }
 
+function hasWebGL() {
+  try {
+    const c = document.createElement("canvas");
+    return !!(c.getContext("webgl2") || c.getContext("webgl"));
+  } catch (e) { return false; }
+}
+
 async function main() {
   try {
-    [S.geo, S.places] = await Promise.all([getJSON("data/countries.geojson"), getJSON("data/places.json")]);
+    [S.geo, S.places] = await Promise.all([getJSON("data/countries.json"), getJSON("data/places.json")]);
   } catch (e) {
     $("#loading-text").textContent = "地图文件载入失败：" + e.message;
     return;
@@ -92,7 +99,16 @@ async function main() {
   } catch (e) {
     S.data = null;
   }
-  initGlobe();
+  if (!hasWebGL()) {
+    $("#loading-text").textContent = "这个浏览器没有开启 3D 图形（WebGL），地球无法显示。请换用最新版 Chrome、Edge 或 Safari，并打开硬件加速。";
+    $("#loading").classList.add("stuck");
+    return;
+  }
+  try { initGlobe(); }
+  catch (e) {
+    $("#loading-text").textContent = "地球初始化失败：" + e.message;
+    return;
+  }
   if (!S.data) {
     $("#loading").hidden = true;
     const box = $("#empty"); box.hidden = false;

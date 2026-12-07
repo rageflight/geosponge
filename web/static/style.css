@@ -185,3 +185,5 @@ select {
 }
 @media (max-width: 760px) { .story { bottom: auto; top: calc(64px + env(safe-area-inset-top, 0px)); width: calc(100% - 32px); min-width: 0; } }
 @media (prefers-reduced-motion: reduce) { .pulse, .story-steps li { animation: none; } }
+.loading.stuck .pulse { display: none; }
+.loading.stuck p { max-width: 28em; text-align: center; line-height: 1.6; padding: 0 16px; }

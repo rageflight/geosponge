@@ -71,7 +71,7 @@ def test_places_cover_all_countries_and_factors():
     """每个国家、每个因素都要有位置；没有确切地点的要标成示意"""
     import csv
     doc = json.loads((B.STATIC / "data" / "places.json").read_text())
-    geo = json.loads((B.STATIC / "data" / "countries.geojson").read_text())
+    geo = json.loads((B.STATIC / "data" / "countries.json").read_text())
     isos = {f["properties"].get("iso3") for f in geo["features"]} - {None, "ATA"}
     assert isos <= set(doc["countries"])
     nodes = B.GEOSPONGE_DIR / "phase1" / "nodes.csv"
