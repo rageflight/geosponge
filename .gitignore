@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.env
+var/
+web/static/data/live.json
+web/static/data/*.tmp
