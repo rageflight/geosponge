@@ -75,6 +75,8 @@ function fmtTime(s) {
 
 // ------------------------------------------------------------------ 载入
 async function getJSON(url) {
+  const inl = window.__GS_INLINE && window.__GS_INLINE[url];
+  if (inl) return JSON.parse(JSON.stringify(inl));
   const r = await fetch(url, { cache: "no-store" });
   if (!r.ok) throw new Error(url + " " + r.status);
   return r.json();
@@ -100,6 +102,7 @@ async function main() {
     S.data = null;
   }
   // 没有 WebGL（浏览器关了硬件加速、或在受限的预览环境里）时自动换成 Canvas 2D 保底画法，功能相同、画面简化
+  try { S.brief = await getJSON("data/brief.json"); } catch (e) { S.brief = null; }
   S.flat = !hasWebGL() || /[?&]flat=1/.test(location.search);
   try { initGlobe(); }
   catch (e) {
@@ -114,6 +117,7 @@ async function main() {
     return;
   }
   ingest(S.data);
+  if (S.brief) Brief.prepare();
   buildUI();
   Net.build();
   Events.build();
@@ -123,7 +127,8 @@ async function main() {
   $("#loading").hidden = true;
   requestAnimationFrame(loop);
   setInterval(refresh, 60000);
-  setTimeout(() => Story.start(), 1500);
+  if (S.brief) { Brief.ui(); const h = location.hash.slice(1); Brief.open(S.brief.events.some((e) => e.id === h) ? h : S.brief.events[0].id, true); }
+  else setTimeout(() => Story.start(), 1500);
 }
 
 function ingest(d) {
@@ -146,6 +151,7 @@ function ingest(d) {
 }
 
 async function refresh() {
+  if (S.brief) return;
   try {
     const d = await getJSON("data/live.json");
     if (d.generated_at === S.data.generated_at) return;
@@ -454,6 +460,7 @@ const Net = {
         for (const iso of this.isos) add(this.idx(iso, r.src), this.idx(iso, r.tgt), r.w, "dormant", { key: `${r.id}|${iso}`, rule: r });
       }
     }
+    if (S.brief) Brief.edges(add, (iso, code) => this.idx(iso, code));
     // 短边（国内）用细分 10 段的模板，长边（跨国）用 36 段
     const counts = [0, 0];
     for (const e of E) {
@@ -540,11 +547,12 @@ const Net = {
       else if (e.kind === "transmit") { width = 0.08 + 0.4 * actS; alpha = 0.15 + 0.5 * actS; }
       else if (e.kind === "relation") { width = 0.12 + 0.8 * aw; alpha = 0.35 + 0.5 * aw; }
       else if (e.kind === "event") { width = 0.08 + 0.5 * aw; alpha = 0.4 + 0.5 * aw; }
+      else if (e.kind === "brief") { [width, alpha] = Brief.style(e); }
       else {   // dormant
         const on = this.dormantOn.has(e.key) && (this.snapTimes.get(e.key) || 0) <= now;
         width = on ? 0.35 + 1.2 * aw : 0; alpha = on ? 0.95 : 0;
       }
-      if (e.len0 > 40 && e.kind !== "dormant") alpha *= 0.35 + 0.65 * far;   // 拉近时跨洋长弧会擦过镜头，减淡
+      if (e.len0 > 40 && e.kind !== "dormant" && e.kind !== "brief") alpha *= 0.35 + 0.65 * far;   // 拉近时跨洋长弧会擦过镜头，减淡
       e._w = width; e._a = alpha;
     }
     // 远看只留主干：跨国连线里按 粗细×亮度 排名，前 220 条保留，其余随距离淡出
@@ -554,7 +562,8 @@ const Net = {
       let width = e._w, alpha = e._a;
       const aw = Math.abs(e.w), actS = this.act[e.i];
       if (e.mesh === 1 && e.kind !== "dormant" && width * alpha < thr) alpha *= 1 - 0.9 * far;
-      if (!famOn[e.dimIdx] && e.kind !== "dormant") { width = 0; alpha = 0; }
+      if (!famOn[e.dimIdx] && e.kind !== "dormant" && e.kind !== "brief") { width = 0; alpha = 0; }
+      if (S.view.kind === "brief" && e.kind !== "brief" && !Brief.free) alpha *= 0.45;
       if (!S.layers.net) { width = 0; alpha = 0; }
       if (selCi >= 0 && e.kind !== "dormant") {
         const inSel = this.country[e.i] === selCi || this.country[e.j] === selCi;
@@ -564,6 +573,7 @@ const Net = {
       let pulse = width === 0 ? 0 : e.kind === "dormant" ? 1 : e.kind === "spatial" ? 0 : clamp((actS * aw - 0.04) * 3, 0, 1);
       col.copy(e.kind === "dormant" ? new THREE.Color("#fff1c9") : dimCol[e.dimIdx]);
       if (e.kind === "event") col.lerp(new THREE.Color("#ffffff"), 0.25);
+      if (e.kind === "brief") { const bs = Brief.style(e); if (bs[2]) col.set(bs[2]); pulse = width ? 1 : 0; }
       // 级联：点事件后沿传导路径逐段点亮
       const cs = this.cascade && this.cascade.at.get(e);
       if (cs != null) {
@@ -941,7 +951,7 @@ function loop(now) {
   const scale = innerHeight * 0.5 * globe.camera().projectionMatrix.elements[5] * 0.06;
   Net.pointMat.uniforms.uScale.value = scale;
   if (Events.mat) Events.mat.uniforms.uScale.value = scale * 0.8;
-  Story.tick(t); Ambient.tick(t); Net.tickFlights(t);
+  Story.tick(t); Ambient.tick(t); if (S.brief) Brief.tick(t); Net.tickFlights(t);
   Net.step(t, dt);
   if (S.flat) globe.render(Net, S);
   updateLabels(alt);
@@ -1075,6 +1085,7 @@ function buildUI() {
 }
 
 function openEvent(e, fly) {
+  if (e.briefId) { Brief.open(e.briefId, fly); return; }
   Story.stop();
   const path = Net.startCascade(e);
   S.view = { kind: "event", ev: e, iso: S.view.iso, path };
@@ -1111,6 +1122,7 @@ function targetOf(id) { return S.data.targets.find((t) => t.id === id); }
 function renderDetail() {
   const box = $("#detail-body"), v = S.view, d = S.data;
   $("#detail").classList.toggle("hidden-mobile", v.kind === "overview");
+  if (v.kind === "brief") { box.innerHTML = Brief.html(); $("#detail").classList.remove("hidden-mobile"); return; }
   if (v.kind === "country") box.innerHTML = countryHTML(S.byIso.get(v.iso));
   else if (v.kind === "event") box.innerHTML = eventHTML(v.ev);
   else if (v.kind === "node") box.innerHTML = nodeHTML(v.iso, v.code);
@@ -1217,6 +1229,173 @@ function eventHTML(e) {
   }
   return h;
 }
+
+// ------------------------------------------------------------------ 首页「此刻」模式：事件 → 影响链 → 观察信号
+// 有 data/brief.json 时启用。每件事的影响链逐跳映射到因素网节点（国家 × 因素），冲击亮光沿链飞行。
+const TYPE_COL = { "事实": "#ffffff", "推断": "#6cc3ff", "判断": "#ff8fb1" };
+const Brief = {
+  free: false, playT: 0, cur: null, lit: -1,
+  score: (f) => f.sev * f.actor * f.geo * f.cred * f.decay * f.anom,
+  prepare() {
+    const B = S.brief;
+    B.events.forEach((e) => { e.score = this.score(e.factors); });
+    B.events.sort((a, b) => b.score - a.score);
+    this.max = B.events[0].score;
+    // 让事件出现在地球上（光点、波纹），并把链上的因素「激活」，网在热点处鼓起来
+    S.data.events = B.events.map((e) => ({
+      id: "brief:" + e.id, briefId: e.id, title: e.title, lat: e.lat, lon: e.lng, family: e.family || "violence",
+      natural: (e.family || "").startsWith("natural"), impact: 0.15 + 0.85 * e.score / this.max, kind: e.kind,
+      iso3: e.iso, first_seen: e.when, last_seen: e.when, sources: e.sources.map((s) => s.name).join("；"), factors: {},
+    }));
+    S.data.status.events = { as_of: B.as_of, attribution: "人工整理的公开报道，见每条来源" };
+    for (const e of B.events) {
+      const r = e.score / this.max;
+      e.chain.forEach((n, i) => {
+        const c = S.byIso.get(n.iso); if (!c) return;
+        const v = i ? 0.2 + 0.6 * (n.s || 0.3) * (0.5 + 0.5 * r) : 0.45 + 0.55 * r;
+        c.x[n.code] = Math.max(Math.abs(c.x[n.code] || 0), v);
+        if (!i) c.tension = Math.max(c.tension || 0, 0.15 + 0.55 * r);
+      });
+    }
+  },
+  edges(add, idx) {
+    for (const e of S.brief.events) e.chain.forEach((n, i) => {
+      if (!i) return;
+      const a = e.chain[n.from ?? i - 1];
+      add(idx(a.iso, a.code), idx(n.iso, n.code), n.s || 0.3, "brief", { bev: e.id, hop: i });
+    });
+  },
+  style(e) {   // 返回 [宽, 透明度, 颜色]；只画当前选中事件的链
+    const on = S.view.kind === "brief" && !this.free && e.bev === S.view.id;
+    if (!on) return [0, 0, null];
+    const n = this.cur.chain[e.hop];
+    return [0.55 + 1.1 * Math.abs(e.w), 1, TYPE_COL[n.t] || "#6cc3ff"];
+  },
+  ui() {
+    document.body.classList.add("brief-mode");
+    $("#status-line").textContent = `数据截至 ${S.brief.as_of} · 人工整理快照 · ${S.brief.events.length} 件事`;
+    const box = document.createElement("aside");
+    box.id = "brief-list"; box.className = "panel brief-list"; box.setAttribute("aria-label", "事件列表");
+    box.innerHTML = `<button class="sheet-toggle" id="bl-toggle" type="button" aria-expanded="true">现在哪里出了事 · ${S.brief.events.length} 件</button>
+      <div class="bl-body"><div class="bl-head"><h2>现在哪里出了事</h2><span class="tier free">第 1 层 · 免费</span></div><div id="bl-items"></div></div>`;
+    document.body.appendChild(box);
+    if (innerWidth < 760) box.classList.add("collapsed");
+    $("#bl-toggle").onclick = () => { box.classList.toggle("collapsed"); $("#bl-toggle").setAttribute("aria-expanded", !box.classList.contains("collapsed")); };
+    $("#bl-items").addEventListener("click", (ev) => { const b = ev.target.closest("[data-bid]"); if (b) { this.open(b.dataset.bid, true); if (innerWidth < 760) box.classList.add("collapsed"); } });
+    const lab = document.createElement("div"); lab.id = "brief-labels"; lab.setAttribute("aria-hidden", "true"); document.body.appendChild(lab);
+    $("#detail").addEventListener("click", (ev) => {
+      const m = ev.target.closest("[data-mode]"); if (m) { this.setFree(m.dataset.mode === "free"); return; }
+      if (ev.target.closest("[data-replay]")) this.play();
+    });
+    addEventListener("hashchange", () => { const id = location.hash.slice(1); if (id && id !== S.view.id) this.open(id, true); });
+    this.renderList();
+  },
+  renderList() {
+    $("#bl-items").innerHTML = S.brief.events.map((e, k) => `<button type="button" class="bl-ev" data-bid="${esc(e.id)}" aria-current="${S.view.id === e.id}">
+      <span class="rk">${k + 1}</span><span class="t">${esc(e.title)}</span>
+      <span class="m"><i class="${e.tone === "better" ? "better" : ""}"></i>${esc(e.kind)} · ${esc(e.place)} · ${esc(e.when)}</span>
+      <span class="sc"><i class="${e.tone === "better" ? "better" : ""}" style="width:${(e.score / this.max * 100).toFixed(0)}%"></i></span></button>`).join("");
+  },
+  open(id, fly) {
+    const e = S.brief.events.find((x) => x.id === id); if (!e) return;
+    Story.stop(); Net.stopCascade();
+    this.cur = e; S.view = { kind: "brief", id };
+    try { history.replaceState(null, "", "#" + id); } catch (_) {}
+    globe.controls().autoRotate = false; S.layers.rotate = false;
+    if (fly) {
+      const pts = (this.free ? [e.chain[0]] : e.chain).map((n) => { const i = Net.idx(n.iso, n.code); return i >= 0 ? Net.place[i] : { lat: n.lat, lng: n.lng }; });
+      const vs = pts.map((p) => unitVec(p.lat, p.lng)), m = vs.reduce((s, v) => s.add(v), new THREE.Vector3()).normalize();
+      const lat = 90 - Math.acos(clamp(m.y, -1, 1)) * 180 / Math.PI, lng = 90 - Math.atan2(m.z, m.x) * 180 / Math.PI;
+      const span = Math.max(...vs.map((v) => Math.acos(clamp(v.dot(m), -1, 1)))) * 180 / Math.PI;
+      const wide = innerWidth > 1100 ? 1 : innerWidth < 760 ? 1.7 : 1.25;
+      globe.pointOfView({ lat: lat - (innerWidth < 760 ? Math.max(10, span * 0.6) : span * 0.12), lng: ((lng + 540) % 360) - 180, altitude: clamp(span / 26 * wide, 0.32, 2.3) }, 1500);
+    }
+    this.renderList(); Net.refreshEdgeStyle(); renderDetail(); this.play(1.4);
+  },
+  setFree(f) { this.free = f; if (this.cur) this.open(this.cur.id, true); },
+  play(delay = 0.2) {
+    const e = this.cur; if (!e || this.free) { this.sched = null; return; }
+    const t0 = performance.now() / 1000 + delay, arrive = [t0], sched = [];
+    e.chain.forEach((n, i) => {
+      if (!i) return;
+      const st = arrive[n.from ?? i - 1];
+      arrive[i] = st + 1.6;
+      sched.push({ i, st });
+    });
+    this.sched = { t0, arrive, jobs: sched, end: Math.max(...arrive) + 3.5, kicked: false };
+    this.lit = -1;
+  },
+  tick(t) {
+    const sc = this.sched, e = this.cur;
+    if (sc && e && S.view.kind === "brief") {
+      if (!sc.kicked && t >= sc.t0) { sc.kicked = true; const i0 = Net.idx(e.chain[0].iso, e.chain[0].code); if (i0 >= 0) Net.kick[i0] = 1.2; }
+      for (const j of sc.jobs) {
+        if (j.done || t < j.st) continue;
+        j.done = true;
+        const edge = Net.E.find((x) => x.kind === "brief" && x.bev === e.id && x.hop === j.i);
+        if (edge) Net.fly(edge, t, 0.6 + 0.6 * (e.chain[j.i].s || 0.3), { tag: "demo" });
+      }
+      const reached = sc.arrive.reduce((k, a, i) => (t >= a ? Math.max(k, i) : k), -1);
+      const litNow = sc.arrive.map((a, i) => t >= a).lastIndexOf(true);
+      if (litNow !== this.lit) {
+        this.lit = litNow;
+        document.querySelectorAll("#detail [data-hop]").forEach((el) => el.classList.toggle("lit", t >= sc.arrive[+el.dataset.hop]));
+      }
+      if (t > sc.end && !RM()) this.play(0.5);
+    }
+    this.labels(t);
+  },
+  labels(t) {
+    const box = $("#brief-labels"); if (!box) return;
+    const e = this.cur;
+    if (!e || this.free || S.view.kind !== "brief") { if (box.childElementCount) box.innerHTML = ""; return; }
+    if (box.dataset.ev !== e.id) {
+      box.dataset.ev = e.id;
+      box.innerHTML = e.chain.map((n, i) => `<span><b>${i + 1}</b>${esc(n.name)}</span>`).join("");
+    }
+    const cam = globe.camera(), v = new THREE.Vector3(), placed = [];
+    [...box.children].forEach((sp, i) => {
+      const n = e.chain[i], k = Net.idx(n.iso, n.code);
+      if (k < 0) { sp.style.display = "none"; return; }
+      v.set(Net.P[k * 3], Net.P[k * 3 + 1], Net.P[k * 3 + 2]);
+      if (v.dot(cam.position) / v.length() < R * 0.92) { sp.style.display = "none"; return; }
+      v.project(cam);
+      let x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight, g = 0;
+      while (placed.some((p) => Math.abs(p[0] - x) < 150 && Math.abs(p[1] - y) < 24) && g < 6) { y += 26; g++; }
+      placed.push([x, y]);
+      sp.style.display = ""; sp.style.transform = `translate(${x}px, ${y}px)`;
+      sp.classList.toggle("lit", !!this.sched && t >= this.sched.arrive[i]);
+    });
+  },
+  html() {
+    const e = this.cur, f = e.factors, hops = e.chain.length - 1;
+    const fx = [["严重度", f.sev], ["当事方", f.actor], ["地理", f.geo], ["可信度", f.cred], ["时效", f.decay], ["异常度", f.anom]];
+    const modes = `<div class="bmodes" role="group" aria-label="查看方式"><button type="button" data-mode="full" aria-pressed="${!this.free}">完整版</button><button type="button" data-mode="free" aria-pressed="${this.free}">免费版预览</button></div>`;
+    let h = `${modes}<p class="sub">${esc(e.kind)} · ${esc(e.place)} · ${esc(e.when)} <span class="tier free">第 1 层 · 免费</span></p>
+      <h3 style="margin-top:6px;font-size:19px">${esc(e.title)}</h3><p class="bsum">${esc(e.summary)}</p>
+      <div class="formula">${fx.map((x) => `<span>${x[0]} <b>${x[1]}</b></span>`).join("<span>×</span>")}<span>=</span><b class="tot">影响分 ${e.score.toFixed(1)}</b></div>
+      <ol class="bsrc">${e.sources.map((s) => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a></li>`).join("")}</ol>`;
+    if (this.free) {
+      return h + `<div class="lock"><b>付费版解锁这件事的完整分析</b><ul><li>${hops} 跳影响链，地球上逐跳播放，每跳标强弱、置信度和依据</li>
+        ${e.outlook ? `<li>7 天和 30 天升级概率区间，写明“升级”的定义</li><li>${e.outlook.signals.length} 个“出现就说明在恶化”的信号</li>` : "<li>相关热点的升级概率和观察信号</li>"}</ul>
+        <button type="button" class="cta" data-mode="full">切回完整版看看</button></div>`;
+    }
+    const tag = (t) => (t === "事实" ? "fact" : t === "判断" ? "subj" : "infer");
+    h += `<h4 class="bh">它会波及谁 · ${hops} 跳 <span class="tier paid">第 2 层 · 付费</span><button type="button" class="link" data-replay>▶ 重播</button></h4><ol class="chain">` +
+      e.chain.map((n, i) => `<li data-hop="${i}">${i ? `<div class="lk ${n.t === "判断" ? "judg" : ""}"><span class="sbar"><i style="width:${(n.s * 100).toFixed(0)}%;background:${TYPE_COL[n.t]}"></i></span>
+        <span>强度 ${n.s}</span><span class="tag ${tag(n.t)}">${esc(n.t)}</span><span>置信度 ${esc(n.c)}</span>${n.from != null && n.from !== i - 1 ? `<span class="from">接第 ${n.from + 1} 步</span>` : ""}
+        <div class="why">${esc(n.why)}</div></div>` : ""}<div class="nd"><b>${i + 1}</b><div><div class="nn">${esc(n.name)}</div><div class="ns">${esc(n.sub)} · <span style="color:${DIM_COLORS[(S.nodeMeta.get(n.code) || {}).dimension] || "#9aa7b4"}">${esc((S.nodeMeta.get(n.code) || {}).name || n.code)}</span></div></div></div></li>`).join("") + `</ol>`;
+    const o = e.outlook;
+    h += `<h4 class="bh">接下来盯什么 <span class="tier paid">第 3 层 · 付费</span></h4>`;
+    if (!o) return h + `<p class="note">这件事不是冲突或封锁热点，不给升级概率，避免把没有回测依据的数字当成预测。</p>`;
+    const bar = (lab, p) => `<div class="pr"><span>${lab}</span><span class="track"><i style="left:${p[0]}%;width:${p[1] - p[0]}%"></i></span><b>${p[0]}–${p[1]}%</b></div>`;
+    const st = (s) => (s === "已出现" ? "s2" : s === "部分出现" ? "s1" : "s0");
+    return h + `<p class="def"><b>“升级”指：</b>${esc(o.def)}</p>${bar("7 天", o.p7)}${bar("30 天", o.p30)}
+      <ul class="sig">${o.signals.map((s) => `<li><span>${esc(s.text)}</span><span class="st ${st(s.state)}">${esc(s.state)}</span></li>`).join("")}</ul>
+      <p class="note"><span class="tag subj">主观</span> 概率区间是分析员判断，模型尚未回测。到期会按“升级”定义对账。</p>`;
+  },
+};
+const RM = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 window.GeoSponge = { globe: () => globe, select: selectCountry, state: S, net: Net, events: () => Events,
   hit: (mx, my) => Events.pick(mx, my, 9) >= 0 || (globe.pointOfView().altitude < 1.3 && Net.pick(mx, my, 8) >= 0) };

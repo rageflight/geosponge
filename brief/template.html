@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>此刻地球影响链</title>
+<meta name="claude:search" content="一张实时地缘事件首页：可拖动的 3D 地球上标出当前最重要的十几件全球事件，按影响分排序。点开一件事，能看到它沿能源、航运、贸易、金融一跳一跳传到哪里，每跳标强弱和置信度，并给出 7 天和 30 天升级概率区间和观察信号。深海蓝底色的 3D 地球加事件列表和影响链面板，类似新闻编辑部的态势屏。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@300;500;700&family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--sea:#0a2540;--sea2:#0d2d4d;--land:#163d63;--edge:#24507c;--ink:#fff;--mute:#a9c2d9;--sky:#8fd3ff;--pink:#ff5c8a;--panel:#0f3052;--line:#1f4a73}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--sea);color:var(--ink);font:16px/1.55 "Hanken Grotesk","Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+a{color:var(--sky)}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:2px solid var(--sky);outline-offset:2px}
+.band{padding-left:max(4vw,16px);padding-right:max(4vw,16px)}
+header{padding-block:22px 14px}
+.top{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:baseline;justify-content:space-between}
+.brand{font-weight:700;color:var(--sky);font-size:15px}
+.asof{color:var(--mute);font-size:14px}
+h1{font:300 clamp(30px,4.2vw,50px)/1.08 "Hanken Grotesk","Noto Sans SC",sans-serif;margin:10px 0 16px;max-width:30em}
+h1 b{font-weight:500}
+.figs{display:flex;flex-wrap:wrap;gap:10px 34px}
+.fig{display:flex;flex-direction:column}
+.fig strong{font-size:clamp(24px,2.6vw,32px);font-weight:500;line-height:1.1}
+.fig span{color:var(--mute);font-size:13px}
+.fig.hot strong{color:var(--pink)}.fig.cool strong{color:var(--sky)}
+.modes{display:flex;gap:6px;margin-top:16px;flex-wrap:wrap;align-items:center}
+.modes span{color:var(--mute);font-size:14px;margin-right:4px}
+.seg{border:1px solid var(--line);background:transparent;border-radius:22px;padding:9px 16px;min-height:44px;font-size:15px}
+.seg[aria-pressed=true]{background:var(--sky);color:var(--sea);border-color:var(--sky);font-weight:700}
+main{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:0;border-top:1px solid var(--line)}
+#list{border-right:1px solid var(--line);max-height:calc(100vh - 40px);overflow:auto;position:sticky;top:0}
+.lh{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;border-bottom:1px solid var(--line);gap:8px;flex-wrap:wrap}
+.lh h2{font-size:16px;margin:0;font-weight:700}
+.tier{font-size:13px;border-radius:10px;padding:2px 8px;white-space:nowrap}
+.tier.free{background:#173f2a;color:#9be2b5}
+.tier.paid{background:#4a1630;color:#ffb3c8}
+.ev{display:grid;grid-template-columns:28px minmax(0,1fr);gap:4px 10px;width:100%;text-align:left;background:transparent;border:0;border-bottom:1px solid var(--line);padding:12px 16px}
+.ev:hover{background:var(--sea2)}
+.ev[aria-current=true]{background:var(--panel);box-shadow:inset 3px 0 0 var(--sky)}
+.ev .rk{font-size:20px;font-weight:300;color:var(--mute);line-height:1.2}
+.ev .t{font-size:15px;font-weight:500;line-height:1.35}
+.ev .m{grid-column:2;color:var(--mute);font-size:13px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.dot{width:9px;height:9px;border-radius:50%;display:inline-block;background:var(--pink)}
+.dot.better{background:var(--sky)}
+.sc{grid-column:2;height:4px;background:var(--line);border-radius:2px;overflow:hidden}
+.sc i{display:block;height:100%;background:var(--pink)}
+.sc i.better{background:var(--sky)}
+#mapwrap{position:relative;background:var(--sea);border-bottom:1px solid var(--line)}
+#map{display:block;width:100%;height:clamp(300px,58vh,640px);touch-action:manipulation}
+#gbase,#gtop{display:block;width:100%;height:clamp(300px,58vh,640px)}
+#gtop{position:absolute;inset:0;touch-action:none;cursor:grab}
+#gtop.drag{cursor:grabbing}
+#mapwrap.flat #gbase,#mapwrap.flat #gtop,#map[hidden]{display:none}
+.vbtn{position:absolute;right:12px;top:12px;display:flex;gap:6px}
+.seg.sm{background:rgba(10,37,64,.85);font-size:14px;padding:8px 14px}
+.seg.sm[aria-pressed=true]{background:var(--sky)}
+.country{fill:var(--land);stroke:var(--edge);stroke-width:.35;vector-effect:non-scaling-stroke}
+.grat{stroke:#123659;stroke-width:.6;fill:none;vector-effect:non-scaling-stroke}
+.pin{cursor:pointer}
+.pin circle.c{stroke:var(--sea);stroke-width:1.2;vector-effect:non-scaling-stroke}
+.ring{fill:none;stroke-width:1.4;vector-effect:non-scaling-stroke;transform-box:fill-box;transform-origin:center;animation:pulse 2.4s ease-out infinite}
+@keyframes pulse{from{transform:scale(1);opacity:.9}to{transform:scale(3.2);opacity:0}}
+.arc{fill:none;stroke-linecap:round;vector-effect:non-scaling-stroke;stroke-dasharray:6 7;animation:flow 1.2s linear infinite}
+@keyframes flow{to{stroke-dashoffset:-26}}
+.hop circle{fill:var(--sea);stroke:var(--sky);vector-effect:non-scaling-stroke;stroke-width:1.6}
+.hop text{fill:#fff;font-weight:700;text-anchor:middle;dominant-baseline:central}
+.hl{fill:#fff;paint-order:stroke;stroke:var(--sea);stroke-width:3px;stroke-linejoin:round;font-weight:500}
+.mapnote{position:absolute;left:12px;bottom:10px;font-size:13px;color:var(--mute);background:rgba(10,37,64,.8);padding:4px 8px;border-radius:6px}
+#detail{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0}
+.col{padding:20px max(2.4vw,16px) 28px;border-right:1px solid var(--line)}
+.col:last-child{border-right:0}
+.hd{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.hd h3{margin:0;font-size:19px;font-weight:700}
+.kick{color:var(--mute);font-size:14px}
+h2.et{font-size:clamp(21px,2vw,26px);line-height:1.25;margin:6px 0 10px;font-weight:500}
+.sum{color:#dbe7f2;margin:0 0 14px;max-width:62ch}
+.formula{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px;color:var(--mute);margin:0 0 12px}
+.formula b{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:2px 7px;color:#fff;font-weight:500}
+.formula b.tot{background:var(--pink);border-color:var(--pink)}
+.src{font-size:13px;color:var(--mute);margin:0;padding-left:18px}
+.src li{margin:2px 0}
+.steps{list-style:none;margin:6px 0 0;padding:0}
+.node{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;align-items:start}
+.num{width:28px;height:28px;border-radius:50%;border:1.6px solid var(--sky);display:grid;place-items:center;font-size:14px;font-weight:700}
+.node:first-child .num{background:var(--pink);border-color:var(--pink)}
+.nn{font-weight:500}
+.ns{color:var(--mute);font-size:14px}
+.link{margin:6px 0 10px 13px;border-left:2px solid var(--line);padding:4px 0 6px 25px}
+.link.judg{border-left-style:dashed}
+.lr{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.bar{width:90px;height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--sky)}
+.tag{border-radius:10px;padding:1px 8px;font-size:13px;border:1px solid var(--sky);color:var(--sky)}
+.tag.fact{background:#fff;color:var(--sea);border-color:#fff}
+.tag.judg{border-style:dashed;color:#ffd0dc;border-color:#ffd0dc}
+.why{color:#c7d8e8;font-size:14px;margin-top:3px}
+.from{color:var(--mute);font-size:13px}
+.prob{margin:10px 0 18px}
+.pr{display:grid;grid-template-columns:52px minmax(0,1fr) 80px;gap:10px;align-items:center;margin:10px 0}
+.pr .lab{font-size:14px;color:var(--mute)}
+.pr .val{font-size:18px;font-weight:500;text-align:right;white-space:nowrap}
+.track{position:relative;height:14px;background:var(--line);border-radius:7px}
+.track i{position:absolute;top:0;bottom:0;background:var(--pink);border-radius:7px;opacity:.9}
+.ticks{display:grid;grid-template-columns:52px minmax(0,1fr) 80px;gap:10px;font-size:13px;color:var(--mute)}
+.ticks div:nth-child(2){display:flex;justify-content:space-between}
+.def{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:14px;margin:0 0 6px}
+.sig{list-style:none;padding:0;margin:8px 0 0}
+.sig li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);font-size:15px;align-items:start}
+.st{font-size:13px;border-radius:10px;padding:1px 8px;white-space:nowrap}
+.st.s0{border:1px solid var(--mute);color:var(--mute)}
+.st.s1{background:#5a4a12;color:#ffe08a}
+.st.s2{background:var(--pink);color:#fff}
+.honest{font-size:13px;color:var(--mute);margin-top:12px}
+.lock{border:1px dashed var(--pink);border-radius:10px;padding:18px;margin-top:8px;background:rgba(255,92,138,.06)}
+.lock strong{display:block;font-size:17px;margin-bottom:6px}
+.lock ul{margin:6px 0 12px;padding-left:20px;color:#dbe7f2}
+.cta{background:var(--pink);border:0;border-radius:22px;padding:10px 18px;min-height:44px;font-weight:700}
+.empty{color:var(--mute);font-size:15px}
+footer{border-top:1px solid var(--line);padding-block:26px 40px;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:20px 40px}
+footer h3{font-size:16px;margin:0 0 6px}
+footer p,footer li{color:#c7d8e8;font-size:14px;margin:0 0 6px}
+footer ul{padding-left:18px;margin:0}
+code{background:var(--panel);padding:1px 5px;border-radius:4px;font-size:13px;overflow-wrap:anywhere}
+@media(max-width:980px){main{grid-template-columns:minmax(0,1fr)}#list{position:static;max-height:none;border-right:0;order:2}#right{order:1}#detail{grid-template-columns:minmax(0,1fr)}.col{border-right:0;border-bottom:1px solid var(--line)}}
+@media(max-width:600px){.figs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px 16px}}
+@media(prefers-reduced-motion:reduce){.ring,.arc{animation:none}}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="top"><span class="brand">GeoSponge 此刻</span><span class="asof" id="asof"></span></div>
+  <h1 id="lead">霍尔木兹仍是全球第一压力源，<b>沙特与胡塞的交火正在威胁它唯一的绕行路线</b></h1>
+  <div class="figs" id="figs"></div>
+  <div class="modes"><span>查看方式</span>
+    <button class="seg" id="m-full" aria-pressed="true">完整版</button>
+    <button class="seg" id="m-free" aria-pressed="false">免费版预览</button>
+  </div>
+</header>
+<main>
+  <aside id="list" aria-label="事件列表">
+    <div class="lh"><h2>现在哪里出了事</h2><span class="tier free">第 1 层 · 免费</span></div>
+    <div id="evs"></div>
+  </aside>
+  <section id="right">
+    <div id="mapwrap">
+      <canvas id="gbase" aria-hidden="true"></canvas>
+      <canvas id="gtop" role="img" aria-label="3D 地球，标出事件位置和影响传导路线，可拖动旋转、滚轮或双指缩放"></canvas>
+      <svg id="map" role="img" aria-label="平面世界地图，标出事件位置和影响传导路线" hidden></svg>
+      <div class="vbtn"><button class="seg sm" id="v-globe" aria-pressed="true">地球</button><button class="seg sm" id="v-flat" aria-pressed="false">平面</button><button class="seg sm" id="reset">看全球</button></div>
+      <div class="mapnote" id="mapnote"></div>
+    </div>
+    <div id="detail">
+      <div class="col" id="c1"></div>
+      <div class="col" id="c2"></div>
+    </div>
+  </section>
+</main>
+<footer class="band">
+  <div>
+    <h3>怎么读这页</h3>
+    <ul>
+      <li><b>事实</b>：有信源的已发生事情（白底标签）。</li>
+      <li><b>推断</b>：有明确机制或历史先例的传导（蓝框标签）。</li>
+      <li><b>判断</b>：方向可能对但证据弱（粉色虚线标签）。</li>
+      <li>传导强度条是“这一跳能把多少压力传下去”的 0 到 1 估计；置信度是我们对这一跳本身有多确定。</li>
+    </ul>
+  </div>
+  <div>
+    <h3>影响分怎么算</h3>
+    <p>影响分 = 严重度 × 当事方分量 × 地理关键度 × 可信度 × 时间衰减 × 异常度，与 GeoSponge 事件管道的公式一致。</p>
+    <p>这一版的因子、传导强度和升级概率都是人工给的占位值，<b>没有经过回测</b>，概率只给区间。每条概率都写明了“升级”指什么，到期可以对账。</p>
+  </div>
+  <div>
+    <h3>数据从哪来</h3>
+    <p id="srcnote"></p>
+    <p>接上实时管道后，第 1 层由 GDELT、USGS、GDACS、NASA EONET 每 15 分钟刷新；第 2 层用因素网络的传导规则自动生成影响链；第 3 层来自统计预测层。ACLED 不进公开输出。</p>
+  </div>
+</footer>
+<script>
+{
+const DATA = /*EVENTS*/null;
+const GEO = /*GEO*/null;
+const W = 1000, LAT0 = 80, LAT1 = -60, K = W / 360, H = (LAT0 - LAT1) * K;
+const px = (lng, lat) => [(lng + 180) * K, (LAT0 - lat) * K];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const svgNS = 'http://www.w3.org/2000/svg';
+const $ = id => document.getElementById(id);
+const score = f => f.sev * f.actor * f.geo * f.cred * f.decay * f.anom;
+const evs = DATA.events.map(e => ({...e, score: score(e.factors)})).sort((a, b) => b.score - a.score);
+const maxS = evs[0].score;
+let cur = null, free = false;
+
+$('asof').textContent = '数据截至 ' + DATA.as_of + ' · 人工整理快照';
+$('srcnote').textContent = '本页是 ' + DATA.as_of + ' 的人工快照：' + evs.length + ' 件事，均来自公开报道，每件都附原始链接。' + DATA.note;
+
+const figs = [
+  ['−80%', '霍尔木兹周通行量比战前（UKMTO，12-3 至 12-9）', 'hot'],
+  ['$90.18', '布伦特 12-10 收盘，IEA 预计过剩压住涨幅', ''],
+  ['1,380', '曼德海峡 11 月通行艘次，2023 年底以来最高', 'cool'],
+  [evs.filter(e => e.outlook).length + ' 个', '正在给升级概率的热点', '']
+];
+$('figs').innerHTML = figs.map(f => `<div class="fig ${f[2]}"><strong>${esc(f[0])}</strong><span>${esc(f[1])}</span></div>`).join('');
+
+/* list */
+function renderList() {
+  $('evs').innerHTML = evs.map((e, i) => `<button class="ev" data-id="${esc(e.id)}" aria-current="${cur && cur.id === e.id}">
+    <span class="rk">${i + 1}</span><span class="t">${esc(e.title)}</span>
+    <span class="m"><span class="dot ${e.tone === 'better' ? 'better' : ''}"></span>${esc(e.kind)} · ${esc(e.place)} · ${esc(e.when)}</span>
+    <span class="sc"><i class="${e.tone === 'better' ? 'better' : ''}" style="width:${(e.score / maxS * 100).toFixed(0)}%"></i></span>
+  </button>`).join('');
+}
+$('evs').addEventListener('click', ev => { const b = ev.target.closest('.ev'); if (!b) return; select(b.dataset.id, true); if (innerWidth <= 980) $('right').scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'}); });
+
+/* map */
+const svg = $('map');
+function ringPath(r) { let d = ''; for (const ring of r) { d += 'M' + ring.map(p => px(p[0], p[1]).map(v => v.toFixed(1)).join(',')).join('L') + 'Z'; } return d; }
+let base = '';
+for (let lng = -150; lng <= 180; lng += 30) { const [x] = px(lng, 0); base += `<line class="grat" x1="${x}" y1="0" x2="${x}" y2="${H}"/>`; }
+for (let lat = -60; lat <= 80; lat += 20) { const [, y] = px(0, lat); base += `<line class="grat" x1="0" y1="${y}" x2="${W}" y2="${y}"/>`; }
+for (const f of GEO.features) {
+  const g = f.geometry; if (!g) continue;
+  const polys = g.type === 'Polygon' ? [g.coordinates] : g.coordinates;
+  base += `<path class="country" d="${polys.map(ringPath).join('')}"/>`;
+}
+const gBase = document.createElementNS(svgNS, 'g'); gBase.innerHTML = base; svg.appendChild(gBase);
+const gChain = document.createElementNS(svgNS, 'g'); svg.appendChild(gChain);
+const gPins = document.createElementNS(svgNS, 'g'); svg.appendChild(gPins);
+let vb = [0, 0, W, H], anim = null;
+function setVB(v) { vb = v; svg.setAttribute('viewBox', v.map(n => n.toFixed(2)).join(' ')); drawPins(); }
+function flyTo(t) {
+  cancelAnimationFrame(anim);
+  const from = vb.slice(), t0 = performance.now(), dur = matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 650;
+  const step = now => { const k = dur ? Math.min(1, (now - t0) / dur) : 1, e = k < .5 ? 2 * k * k : 1 - ((-2 * k + 2) ** 2) / 2;
+    setVB(from.map((v, i) => v + (t[i] - v) * e)); if (k < 1) anim = requestAnimationFrame(step); else drawChain(); };
+  anim = requestAnimationFrame(step);
+}
+function fit(points) {
+  const xs = points.map(p => p[0]), ys = points.map(p => p[1]);
+  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const r = svg.clientWidth / svg.clientHeight || 2.2;
+  let w = Math.max(x1 - x0, 60) * 1.45, h = Math.max(y1 - y0, 30) * 1.6;
+  if (w / h > r) h = w / r; else w = h * r;
+  if (w > W) { w = W; h = w / r; }
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  return [cx - w / 2, cy - h / 2, w, h];
+}
+function globalView() { const r = svg.clientWidth / svg.clientHeight || 2.2; const h = W / r; return [0, Math.max(0, (H - h) / 2) - (h > H ? (h - H) / 2 : 0), W, h]; }
+const unit = () => vb[2] / (svg.clientWidth || W);
+function drawPins() {
+  const u = unit();
+  gPins.innerHTML = evs.map(e => {
+    const [x, y] = px(e.lng, e.lat), r = (3.5 + 7 * Math.sqrt(e.score / maxS)) * u, col = e.tone === 'better' ? 'var(--sky)' : 'var(--pink)';
+    const on = cur && cur.id === e.id;
+    return `<g class="pin" data-id="${esc(e.id)}" tabindex="-1"><circle class="ring" cx="${x}" cy="${y}" r="${r}" stroke="${col}"/><circle class="c" cx="${x}" cy="${y}" r="${r}" fill="${col}" opacity="${cur && !on ? .45 : 1}"/></g>`;
+  }).join('');
+}
+gPins.addEventListener('click', ev => { const g = ev.target.closest('.pin'); if (g) select(g.dataset.id, true); });
+function drawChain() {
+  gChain.innerHTML = '';
+  if (!cur || free) return;
+  const u = unit(), pts = cur.chain.map(n => px(n.lng, n.lat));
+  let s = '';
+  cur.chain.forEach((n, i) => {
+    if (!i) return;
+    const a = pts[n.from ?? i - 1], b = pts[i];
+    const dx = b[0] - a[0], dy = b[1] - a[1], d = Math.hypot(dx, dy);
+    const lift = d < 2 ? 18 * u : d * .22;
+    const mx = (a[0] + b[0]) / 2 - dy / (d || 1) * lift, my = (a[1] + b[1]) / 2 + dx / (d || 1) * lift - (d < 2 ? lift : 0);
+    const dash = n.t === '判断' ? 'stroke-dasharray:2 6' : '';
+    const col = n.t === '事实' ? '#ffffff' : n.t === '判断' ? '#ffd0dc' : 'var(--sky)';
+    s += `<path class="arc" d="M${a[0]},${a[1]} Q${mx},${my} ${b[0]},${b[1]}" stroke="${col}" stroke-width="${(1.2 + n.s * 4).toFixed(1)}" style="${dash}"/>`;
+  });
+  const fs = 12 * u, rr = 9 * u;
+  const placed = [];
+  cur.chain.forEach((n, i) => {
+    let [x, y] = pts[i];
+    let k = 0; while (placed.some(p => Math.hypot(p[0] - x, p[1] - y) < rr * 1.8) && k < 6) { y += rr * 2.1; k++; }
+    placed.push([x, y]);
+    s += `<g class="hop"><circle cx="${x}" cy="${y}" r="${rr}"/><text x="${x}" y="${y}" font-size="${fs}">${i + 1}</text></g>`;
+    s += `<text class="hl" x="${x + rr * 1.4}" y="${y + fs * .35}" font-size="${fs}" style="stroke-width:${3 * u}px">${esc(n.name)}</text>`;
+  });
+  gChain.innerHTML = s;
+}
+$('reset').addEventListener('click', () => { lastTouch = 0; select(null, true); });
+
+/* 3D globe: orthographic projection on canvas, no WebGL needed */
+const D2R = Math.PI / 180, RM = matchMedia('(prefers-reduced-motion: reduce)');
+const cb = $('gbase'), ct = $('gtop'), wrap = $('mapwrap');
+const xb = cb.getContext('2d'), xt = ct.getContext('2d');
+let view = 'globe', gv = {L: 50, P: 22, Z: 1}, gw = 0, gh = 0, dpr = 1, dirty = true, gAnim = null, lastTouch = 0, hits = [];
+const rings = [];
+for (const f of GEO.features) { const g = f.geometry; if (!g) continue; for (const poly of (g.type === 'Polygon' ? [g.coordinates] : g.coordinates)) for (const r of poly) rings.push(r); }
+const grat = [];
+for (let lng = -180; lng < 180; lng += 30) { const l = []; for (let lat = -80; lat <= 80; lat += 4) l.push([lng, lat]); grat.push(l); }
+for (let lat = -60; lat <= 60; lat += 30) { const l = []; for (let lng = -180; lng <= 180; lng += 4) l.push([lng, lat]); grat.push(l); }
+const R = () => gv.Z * Math.min(gw, gh) * 0.44;
+function gp(lng, lat, h = 1) {
+  const dl = (lng - gv.L) * D2R, la = lat * D2R, p = gv.P * D2R, cl = Math.cos(la);
+  const x = cl * Math.sin(dl), y = Math.cos(p) * Math.sin(la) - Math.sin(p) * cl * Math.cos(dl), z = Math.sin(p) * Math.sin(la) + Math.cos(p) * cl * Math.cos(dl);
+  const r = R() * h;
+  return {x: gw / 2 + x * r, y: gh / 2 - y * r, z, v: z > 0 || (x * x + y * y) * h * h > 1, ux: x, uy: y};
+}
+function sizeGlobe() {
+  dpr = Math.min(devicePixelRatio || 1, 2); gw = ct.clientWidth; gh = ct.clientHeight;
+  for (const c of [cb, ct]) { c.width = gw * dpr; c.height = gh * dpr; }
+  dirty = true;
+}
+function drawBase() {
+  const r = R(), cx = gw / 2, cy = gh / 2;
+  xb.setTransform(dpr, 0, 0, dpr, 0, 0); xb.clearRect(0, 0, gw, gh);
+  const glow = xb.createRadialGradient(cx, cy, r * .96, cx, cy, r * 1.12);
+  glow.addColorStop(0, 'rgba(143,211,255,.35)'); glow.addColorStop(1, 'rgba(143,211,255,0)');
+  xb.fillStyle = glow; xb.beginPath(); xb.arc(cx, cy, r * 1.12, 0, 7); xb.fill();
+  const sea = xb.createRadialGradient(cx - r * .35, cy - r * .4, r * .1, cx, cy, r);
+  sea.addColorStop(0, '#174a78'); sea.addColorStop(1, '#061a2f');
+  xb.fillStyle = sea; xb.beginPath(); xb.arc(cx, cy, r, 0, 7); xb.fill();
+  xb.save(); xb.beginPath(); xb.arc(cx, cy, r, 0, 7); xb.clip();
+  xb.strokeStyle = 'rgba(143,211,255,.10)'; xb.lineWidth = 1;
+  for (const l of grat) { xb.beginPath(); let on = false; for (const [a, b] of l) { const q = gp(a, b); if (q.z > 0) { on ? xb.lineTo(q.x, q.y) : xb.moveTo(q.x, q.y); on = true; } else on = false; } xb.stroke(); }
+  xb.fillStyle = '#245a8a'; xb.strokeStyle = '#3b74a8'; xb.lineWidth = .6;
+  xb.beginPath();
+  for (const ring of rings) {
+    const pts = ring.map(([a, b]) => gp(a, b));
+    if (!pts.some(q => q.z > 0)) continue;
+    pts.forEach((q, i) => {
+      let X = q.x, Y = q.y;
+      if (q.z <= 0) { const m = Math.hypot(q.ux, q.uy) || 1; X = cx + q.ux / m * r; Y = cy - q.uy / m * r; }
+      i ? xb.lineTo(X, Y) : xb.moveTo(X, Y);
+    });
+    xb.closePath();
+  }
+  xb.fill('evenodd'); xb.stroke();
+  const shade = xb.createRadialGradient(cx - r * .4, cy - r * .45, r * .2, cx, cy, r * 1.02);
+  shade.addColorStop(0, 'rgba(255,255,255,.07)'); shade.addColorStop(.7, 'rgba(0,0,0,0)'); shade.addColorStop(1, 'rgba(0,8,20,.55)');
+  xb.fillStyle = shade; xb.fillRect(cx - r, cy - r, 2 * r, 2 * r);
+  xb.restore();
+  dirty = false;
+}
+const vec = (lng, lat) => { const a = lng * D2R, b = lat * D2R; return [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)]; };
+const ll = v => [Math.atan2(v[1], v[0]) / D2R, Math.asin(Math.max(-1, Math.min(1, v[2]))) / D2R];
+const COL = {'事实': '#ffffff', '推断': '#8fd3ff', '判断': '#ffd0dc'};
+function drawTop(t) {
+  if (dirty) drawBase();
+  xt.setTransform(dpr, 0, 0, dpr, 0, 0); xt.clearRect(0, 0, gw, gh);
+  const still = RM.matches;
+  hits = [];
+  /* pins */
+  for (const e of evs) {
+    const q = gp(e.lng, e.lat); if (q.z <= 0) continue;
+    const r = 3.5 + 7 * Math.sqrt(e.score / maxS), col = e.tone === 'better' ? '#8fd3ff' : '#ff5c8a', on = cur && cur.id === e.id;
+    xt.globalAlpha = cur && !on ? .45 : 1;
+    if (!still) { const ph = ((t / 2400) + e.score) % 1; xt.globalAlpha *= 1 - ph; xt.strokeStyle = col; xt.lineWidth = 1.4; xt.beginPath(); xt.arc(q.x, q.y, r * (1 + 2.2 * ph), 0, 7); xt.stroke(); xt.globalAlpha = cur && !on ? .45 : 1; }
+    xt.fillStyle = col; xt.strokeStyle = '#0a2540'; xt.lineWidth = 1.2; xt.beginPath(); xt.arc(q.x, q.y, r, 0, 7); xt.fill(); xt.stroke();
+    hits.push([q.x, q.y, Math.max(r, 12), e.id]);
+  }
+  xt.globalAlpha = 1;
+  if (!cur || free) return;
+  /* arcs */
+  const ch = cur.chain;
+  ch.forEach((n, i) => {
+    if (!i) return;
+    const a = ch[n.from ?? i - 1], va = vec(a.lng, a.lat), vb = vec(n.lng, n.lat);
+    const w = Math.acos(Math.max(-1, Math.min(1, va[0] * vb[0] + va[1] * vb[1] + va[2] * vb[2])));
+    if (w < .004) return;
+    const N = Math.max(12, Math.ceil(w * 60)), lift = Math.min(.4, .08 + w * .22);
+    xt.strokeStyle = COL[n.t] || '#8fd3ff'; xt.lineWidth = 1.2 + n.s * 4; xt.lineCap = 'round';
+    xt.setLineDash(n.t === '判断' ? [2, 7] : [7, 7]); xt.lineDashOffset = still ? 0 : -t / 40;
+    xt.beginPath(); let on = false;
+    for (let k = 0; k <= N; k++) {
+      const s = k / N, s1 = Math.sin((1 - s) * w) / Math.sin(w), s2 = Math.sin(s * w) / Math.sin(w);
+      const [lng, lat] = ll([s1 * va[0] + s2 * vb[0], s1 * va[1] + s2 * vb[1], s1 * va[2] + s2 * vb[2]]);
+      const q = gp(lng, lat, 1 + lift * Math.sin(Math.PI * s));
+      if (q.v) { on ? xt.lineTo(q.x, q.y) : xt.moveTo(q.x, q.y); on = true; } else on = false;
+    }
+    xt.stroke();
+  });
+  xt.setLineDash([]);
+  /* hop markers and labels */
+  const placed = [];
+  xt.font = '600 13px "Hanken Grotesk","Noto Sans SC",sans-serif'; xt.textBaseline = 'middle';
+  ch.forEach((n, i) => {
+    const q = gp(n.lng, n.lat); if (q.z <= 0) return;
+    let x = q.x, y = q.y, k = 0;
+    while (placed.some(p => Math.abs(p[0] - x) < 120 && Math.abs(p[1] - y) < 20) && k < 6) { y += 22; k++; }
+    placed.push([x, y]);
+    xt.fillStyle = i ? '#0a2540' : '#ff5c8a'; xt.strokeStyle = i ? '#8fd3ff' : '#ff5c8a'; xt.lineWidth = 1.6;
+    xt.beginPath(); xt.arc(x, y, 10, 0, 7); xt.fill(); xt.stroke();
+    xt.fillStyle = '#fff'; xt.textAlign = 'center'; xt.fillText(String(i + 1), x, y + 1);
+    xt.textAlign = 'left'; xt.lineWidth = 4; xt.strokeStyle = '#0a2540'; xt.lineJoin = 'round';
+    xt.strokeText(n.name, x + 15, y + 1); xt.fillText(n.name, x + 15, y + 1);
+  });
+}
+function loop(t) {
+  if (view === 'globe') {
+    if (!cur && !gAnim && !RM.matches && performance.now() - lastTouch > 4000) { gv.L += .04; dirty = true; }
+    drawTop(t);
+  }
+  requestAnimationFrame(loop);
+}
+function globeTarget() {
+  const pts = cur ? (free ? [cur] : cur.chain) : null;
+  if (!pts) return {L: gv.L, P: 20, Z: 1};
+  const vs = pts.map(n => vec(n.lng, n.lat)), m = [0, 1, 2].map(i => vs.reduce((s, v) => s + v[i], 0)), len = Math.hypot(...m) || 1;
+  const c = m.map(x => x / len), [L, P] = ll(c);
+  const ang = Math.max(...vs.map(v => Math.acos(Math.max(-1, Math.min(1, v[0] * c[0] + v[1] * c[1] + v[2] * c[2])))));
+  const Z = ang > 1.3 ? 1 : Math.min(3.2, Math.max(1, .82 / Math.sin(Math.max(ang, .12) + .12)));
+  return {L, P: Math.max(-70, Math.min(70, P)), Z};
+}
+function flyGlobe(to) {
+  cancelAnimationFrame(gAnim);
+  const from = {...gv}; let dL = ((to.L - from.L + 540) % 360) - 180;
+  const t0 = performance.now(), dur = RM.matches ? 0 : 900;
+  const step = now => {
+    const k = dur ? Math.min(1, (now - t0) / dur) : 1, e = k < .5 ? 4 * k ** 3 : 1 - ((-2 * k + 2) ** 3) / 2;
+    const dip = Math.abs(dL) > 60 ? .25 * Math.sin(Math.PI * e) * Math.min(from.Z, to.Z) : 0;
+    gv = {L: from.L + dL * e, P: from.P + (to.P - from.P) * e, Z: from.Z + (to.Z - from.Z) * e - dip};
+    dirty = true; gAnim = k < 1 ? requestAnimationFrame(step) : null;
+  };
+  gAnim = requestAnimationFrame(step);
+}
+/* drag, wheel, pinch */
+const ptrs = new Map(); let moved = 0, pinch0 = 0, z0 = 1;
+ct.addEventListener('pointerdown', ev => { ct.setPointerCapture(ev.pointerId); ptrs.set(ev.pointerId, [ev.clientX, ev.clientY]); moved = 0; lastTouch = performance.now(); cancelAnimationFrame(gAnim); gAnim = null; ct.classList.add('drag');
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); z0 = gv.Z; } });
+ct.addEventListener('pointermove', ev => {
+  if (!ptrs.has(ev.pointerId)) return;
+  const [x0, y0] = ptrs.get(ev.pointerId), dx = ev.clientX - x0, dy = ev.clientY - y0;
+  ptrs.set(ev.pointerId, [ev.clientX, ev.clientY]); moved += Math.abs(dx) + Math.abs(dy); lastTouch = performance.now();
+  if (ptrs.size === 2) { const [a, b] = [...ptrs.values()]; gv.Z = Math.max(.8, Math.min(6, z0 * Math.hypot(a[0] - b[0], a[1] - b[1]) / (pinch0 || 1))); }
+  else { const r = R(); gv.L -= dx / r / D2R; gv.P = Math.max(-80, Math.min(80, gv.P + dy / r / D2R)); }
+  dirty = true;
+});
+const up = ev => {
+  ptrs.delete(ev.pointerId); ct.classList.remove('drag');
+  if (moved < 6 && ptrs.size === 0) {
+    const b = ct.getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top;
+    const h = hits.filter(p => Math.hypot(p[0] - x, p[1] - y) < p[2]).sort((p, q) => Math.hypot(p[0] - x, p[1] - y) - Math.hypot(q[0] - x, q[1] - y))[0];
+    if (h) select(h[3], true);
+  }
+};
+ct.addEventListener('pointerup', up); ct.addEventListener('pointercancel', ev => { ptrs.delete(ev.pointerId); ct.classList.remove('drag'); });
+ct.addEventListener('wheel', ev => { ev.preventDefault(); lastTouch = performance.now(); gv.Z = Math.max(.8, Math.min(6, gv.Z * Math.exp(-ev.deltaY * .0015))); dirty = true; }, {passive: false});
+function setView(v) {
+  view = v; wrap.classList.toggle('flat', v === 'flat'); $('map').toggleAttribute('hidden', v !== 'flat');
+  $('v-globe').setAttribute('aria-pressed', v === 'globe'); $('v-flat').setAttribute('aria-pressed', v === 'flat');
+  try { localStorage.setItem('gs-view', v); } catch (_) {}
+  if (v === 'globe') sizeGlobe();
+  select(cur ? cur.id : null, false);
+}
+$('v-globe').addEventListener('click', () => setView('globe'));
+$('v-flat').addEventListener('click', () => setView('flat'));
+
+/* detail */
+const tagCls = t => t === '事实' ? 'fact' : t === '判断' ? 'judg' : '';
+const stCls = s => s === '已出现' ? 's2' : s === '部分出现' ? 's1' : 's0';
+function renderDetail() {
+  const e = cur;
+  if (!e) {
+    $('c1').innerHTML = `<div class="hd"><h3>点开一件事</h3><span class="tier free">第 1 层 · 免费</span></div>
+      <p class="empty">左边按影响分排好了此刻最重要的 ${evs.length} 件事。点任意一条或地图上的圆点，就能看到它会波及谁、接下来该盯什么。</p>`;
+    $('c2').innerHTML = `<div class="hd"><h3>今天最值得盯的三处</h3></div><ol class="steps">${evs.filter(x => x.outlook).slice(0, 3).map(x => `<li style="margin:8px 0"><a href="#${esc(x.id)}">${esc(x.title)}</a><div class="ns">30 天升级概率 ${x.outlook.p30[0]}–${x.outlook.p30[1]}%（主观判断）</div></li>`).join('')}</ol>`;
+    return;
+  }
+  const f = e.factors;
+  const fx = [['严重度', f.sev], ['当事方', f.actor], ['地理', f.geo], ['可信度', f.cred], ['时效', f.decay], ['异常度', f.anom]];
+  const head = `<div class="kick">${esc(e.kind)} · ${esc(e.place)} · ${esc(e.when)}</div><h2 class="et">${esc(e.title)}</h2><p class="sum">${esc(e.summary)}</p>
+    <div class="formula">${fx.map(x => `<span>${x[0]} <b>${x[1]}</b></span>`).join('×')}<span>=</span><b class="tot">影响分 ${e.score.toFixed(1)}</b></div>
+    <ol class="src">${e.sources.map(s => `<li><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.name)}</a></li>`).join('')}</ol>`;
+  const hops = e.chain.length - 1;
+  if (free) {
+    $('c1').innerHTML = `<div class="hd"><h3>发生了什么</h3><span class="tier free">第 1 层 · 免费</span></div>${head}`;
+    $('c2').innerHTML = `<div class="hd"><h3>它会波及谁 · 接下来盯什么</h3><span class="tier paid">第 2、3 层 · 付费</span></div>
+      <div class="lock"><strong>付费版解锁这件事的完整分析</strong><ul>
+      <li>${hops} 跳影响链，每跳标强弱、置信度和依据</li>
+      ${e.outlook ? `<li>7 天和 30 天升级概率区间，写明“升级”的定义</li><li>${e.outlook.signals.length} 个“出现就说明在恶化”的信号，每天更新状态</li>` : '<li>相关热点的升级概率和观察信号</li>'}
+      </ul><button class="cta" id="unlock">切回完整版看看</button></div>`;
+    $('unlock').addEventListener('click', () => setMode(false));
+    return;
+  }
+  $('c1').innerHTML = `<div class="hd"><h3>发生了什么，波及谁</h3><span class="tier paid">第 2 层 · 付费</span></div>${head}
+    <h3 style="margin:20px 0 4px;font-size:17px">影响链（${hops} 跳）</h3>
+    <ol class="steps">${e.chain.map((n, i) => {
+      let link = '';
+      if (i) link = `<div class="link ${n.t === '判断' ? 'judg' : ''}"><div class="lr"><span class="bar" title="传导强度 ${n.s}"><i style="width:${n.s * 100}%"></i></span><span>强度 ${n.s}</span><span class="tag ${tagCls(n.t)}">${esc(n.t)}</span><span>置信度 ${esc(n.c)}</span>${n.from != null && n.from !== i - 1 ? `<span class="from">接第 ${n.from + 1} 步</span>` : ''}</div><div class="why">${esc(n.why)}</div></div>`;
+      return `<li>${link}<div class="node"><span class="num">${i + 1}</span><div><div class="nn">${esc(n.name)}</div><div class="ns">${esc(n.sub)}</div></div></div></li>`;
+    }).join('')}</ol>`;
+  const o = e.outlook;
+  if (!o) {
+    $('c2').innerHTML = `<div class="hd"><h3>接下来盯什么</h3><span class="tier paid">第 3 层 · 付费</span></div>
+      <p class="empty">这件事不是武装冲突或封锁热点，我们不给它升级概率，避免把没有回测依据的数字当成预测。它的影响通过左边的链条体现。</p>`;
+    return;
+  }
+  const bar = (lab, p) => `<div class="pr"><span class="lab">${lab}</span><span class="track"><i style="left:${p[0]}%;width:${p[1] - p[0]}%"></i></span><span class="val">${p[0]}–${p[1]}%</span></div>`;
+  $('c2').innerHTML = `<div class="hd"><h3>接下来盯什么</h3><span class="tier paid">第 3 层 · 付费</span></div>
+    <p class="def"><b>“升级”指：</b>${esc(o.def)}</p>
+    <div class="prob">${bar('7 天', o.p7)}${bar('30 天', o.p30)}<div class="ticks"><span></span><div><span>0%</span><span>50%</span><span>100%</span></div><span></span></div></div>
+    <h3 style="font-size:17px;margin:0">出现这些，说明在恶化</h3>
+    <ul class="sig">${o.signals.map(s => `<li><span>${esc(s.text)}</span><span class="st ${stCls(s.state)}">${esc(s.state)}</span></li>`).join('')}</ul>
+    <p class="honest">概率区间是分析员的主观判断，模型尚未回测。到期后会对照“升级”定义记录是否发生，用于校准。</p>`;
+}
+
+function select(id, push) {
+  cur = id ? evs.find(e => e.id === id) || null : null;
+  renderList(); renderDetail();
+  gChain.innerHTML = '';
+  if (view === 'flat') flyTo(cur && !free ? fit(cur.chain.map(n => px(n.lng, n.lat))) : cur ? fit([px(cur.lng, cur.lat)]) : globalView());
+  else flyGlobe(globeTarget());
+  $('mapnote').textContent = (cur && !free ? '线粗 = 传导强度，白线 = 事实，蓝线 = 推断，粉色虚线 = 判断' : '圆点大小 = 影响分，粉色 = 恶化，浅蓝 = 缓和') + (view === 'globe' ? '。拖动旋转，滚轮或双指缩放' : '');
+  if (push) { try { history.replaceState(null, '', cur ? '#' + cur.id : location.pathname); } catch (_) {} }
+}
+function setMode(f) {
+  free = f; $('m-free').setAttribute('aria-pressed', f); $('m-full').setAttribute('aria-pressed', !f);
+  select(cur ? cur.id : null, false);
+}
+$('m-full').addEventListener('click', () => setMode(false));
+$('m-free').addEventListener('click', () => setMode(true));
+addEventListener('hashchange', () => select(location.hash.slice(1) || null, false));
+const ro = new ResizeObserver(() => { if (view === 'flat') { setVB(cur && !free ? fit(cur.chain.map(n => px(n.lng, n.lat))) : globalView()); drawChain(); } });
+ro.observe(svg);
+const rg = new ResizeObserver(() => { if (view === 'globe') sizeGlobe(); });
+rg.observe(ct);
+let saved = 'globe'; try { saved = localStorage.getItem('gs-view') || 'globe'; } catch (_) {}
+const start = location.hash.slice(1);
+cur = evs.find(e => e.id === start) || evs[0];
+setView(saved === 'flat' ? 'flat' : 'globe');
+requestAnimationFrame(loop);
+}
+</script>
+</body>
+</html>
