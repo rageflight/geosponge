@@ -6,7 +6,18 @@
 2. **它会波及谁**（付费）：每件事沿能源、航运、贸易、金融的传导链，每跳标强度、置信度、事实/推断/判断。
 3. **接下来盯什么**（付费）：热点的 7 天、30 天升级概率区间（写明“升级”定义）和 2–3 个恶化信号。
 
-## 运行
+## 3D 地球版（默认首页）
+
+用原展示层（`web/`）的管状因素网地球：点一件事，冲击亮光沿影响链逐跳飞行，到达的节点被顶起；没有 WebGL 时自动换 2D 画法。
+
+```bash
+python -m geosponge.brief.build_globe                 # 打包成单文件 brief/out/globe.html
+# 或：cp geosponge/brief/events_2026-12-13.json geosponge/web/static/data/brief.json && python -m geosponge.web serve
+```
+
+事件 JSON 里每个链节点的 `iso` + `code` 指定它挂在哪个国家的哪个因素节点上（位置来自 web/static/data/places.json）。
+
+## 平面版运行
 
 ```bash
 # 在放 geosponge 文件夹的上一级目录
