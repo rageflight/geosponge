@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<title>中美博弈形势</title>
+<meta name="claude:search" content="中美博弈形势分析页：七个领域（科技、金融、军事、能源、经济、政治、资源）的筹码对比图、反制时间线、休战能否守住的重复博弈演示、2027 年情景概率和可到期核验的预测。读者可以调整领域权重和博弈参数。红蓝对照的报刊式版面。">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#10191e);--ink:light-dark(#121212,#eef2f3);--mut:light-dark(#50595e,#a9b6bc);--rule:light-dark(#c9d3d8,#33444d);--pan:light-dark(#e3ecf0,#1a272e);--us:light-dark(#2e6f8e,#6db3d3);--cn:light-dark(#d0100a,#ff6a5f);--on:light-dark(#fff,#10191e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 "Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.band>*{max-width:1240px;margin-inline:auto}
+.pan{background:var(--pan)}
+h1,h2,h3,.big{font-family:"Noto Serif SC","Songti SC",serif;font-weight:700;line-height:1.25;text-wrap:balance}
+h1{font-size:clamp(30px,4.6vw,50px);margin:0 auto 12px}h2{font-size:clamp(24px,3vw,34px);margin:0 auto 8px}h3{font-size:20px;margin:0}
+h1 span{display:inline-block}p{margin:0 0 12px}.lead{max-width:1240px}.lead,.sub{text-wrap:pretty}.sub{color:var(--mut);margin-bottom:24px}
+small,.s{font-size:13px;color:var(--mut)}a{color:inherit;text-underline-offset:3px}
+.top{padding-top:0}.tab{display:block;width:56px;height:14px;background:var(--cn);margin:0 0 24px}
+.us{color:var(--us)}.cn{color:var(--cn)}
+.tug{margin-top:20px}.row{display:grid;grid-template-columns:3.2em 1fr 7.5em;gap:12px;align-items:center;min-height:44px;border-top:1px solid var(--rule)}
+.row b{font-size:17px}.track{position:relative;height:26px}.track i{position:absolute;top:0;bottom:0}
+.track::after{content:"";position:absolute;left:50%;top:-9px;bottom:-9px;width:1px;background:var(--ink)}
+.rng{height:2px;top:12px!important;bottom:auto!important;background:var(--ink);opacity:.55}
+.heads{display:grid;grid-template-columns:3.2em 1fr 1fr 7.5em;gap:0 12px;font-weight:700;padding-bottom:6px}
+.heads span:nth-child(3){text-align:right}
+.row>span{font-size:14px;text-align:right}
+.dom{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:12px 40px;padding:24px 0;border-top:1px solid var(--rule)}
+.dom .read{font-size:18px;line-height:1.55;margin:8px 0 14px}.dom ul{margin:0;padding-left:1.1em}.dom li{margin-bottom:8px}
+dl{margin:0;display:grid;grid-template-columns:7.5em 1fr;gap:6px 10px;font-size:15px}dt{color:var(--mut)}dd{margin:0}
+.src{font-size:13px;white-space:nowrap;margin-left:4px;color:var(--mut)}
+.ch{display:grid;grid-template-columns:1fr 7em 1fr;gap:16px;align-items:center;padding:14px 0;border-top:1px solid var(--rule)}
+.ch .mid{text-align:center}.ch .big{font-size:24px;display:block}.ch p{margin:0}
+.ch time{font-weight:700;display:block}
+button{font:inherit;min-height:44px;padding:8px 14px;border:1px solid var(--ink);background:none;color:inherit;cursor:pointer;border-radius:0}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}.btns{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+:focus-visible{outline:3px solid var(--us);outline-offset:2px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:20px 48px}
+label{display:grid;grid-template-columns:11em 1fr 3em;gap:10px;align-items:center;min-height:44px;font-size:15px}
+input[type=range]{width:100%;accent-color:var(--ink);height:28px}output{text-align:right;font-variant-numeric:tabular-nums}
+.verdict{border-top:3px solid var(--ink);padding-top:14px;margin-top:18px}.verdict .big{font-size:26px}
+.sc{display:grid;grid-template-columns:5.5em 1fr;gap:4px 20px;padding:18px 0;border-top:1px solid var(--rule)}
+.sc .big{font-size:36px;line-height:1.1}.bar{position:relative;height:10px;background:var(--rule);margin:8px 0 10px}.bar i{position:absolute;inset:0 auto 0 0;background:var(--us)}.bar u{position:absolute;top:-4px;height:18px;border:solid var(--ink);border-width:0 2px}
+table{width:100%;border-collapse:collapse;font-size:15px}th,td{text-align:left;vertical-align:top;padding:10px 12px 10px 0;border-top:1px solid var(--rule)}th{color:var(--mut);font-weight:500}td:nth-child(2){font-weight:700;white-space:nowrap}
+.cal{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:18px 28px}.cal li{border-top:3px solid var(--ink);padding-top:8px}.cal .big{font-size:22px;display:block}
+.cols{columns:2 320px;column-gap:40px;font-size:14px;padding-left:1.4em}.cols li{margin-bottom:6px;break-inside:avoid}
+@media(max-width:640px){.row{grid-template-columns:2.6em 1fr;padding:8px 0}.row>span{grid-column:2;text-align:left;margin-top:-6px}.heads{grid-template-columns:2.6em 1fr 1fr}.heads span:nth-child(4){display:none}.dom,.two{grid-template-columns:minmax(0,1fr)}.ch{grid-template-columns:1fr;gap:6px}.ch .mid{text-align:left}.ch .big{display:inline;font-size:18px;margin-right:6px}label{grid-template-columns:8.5em 1fr 2.6em}
+table{font-size:14px}.stack thead{display:none}.stack tr{display:grid;padding:10px 0;border-top:1px solid var(--rule)}.stack td{border:0;padding:3px 0}}
+</style></head><body>
+<header class="band top"><div><span class="tab"></span></div>
+<h1><span>美国卡芯片和美元，</span><span>中国卡稀土，</span><span>谁也不敢先松手</span></h1>
+<p class="lead">七个领域加起来，双方筹码大致打平，但分布很不一样。眼下的休战靠互相掐着脖子维持，而双方都在用这段时间摆脱对方。先摆脱的一方，就不再需要休战。</p>
+<div class="tug"><div class="heads"><span></span><span class="us">美国占优</span><span class="cn">中国占优</span><span></span></div><div id="tug"></div></div>
+<p class="s" style="margin-top:12px" id="note"></p>
+</header>
+
+<section class="band pan"><h2>换一种权重，结论会变吗</h2>
+<p class="sub">你更看重哪个领域，就把它调高。0 表示不考虑。</p>
+<div class="two"><div id="w"></div><div><p class="big" id="wv" style="font-size:28px" aria-live="polite"></p><p id="wt"></p><button id="wr">恢复平均权重</button></div></div>
+</section>
+
+<section class="band"><h2>七个领域，各自的牌和处境</h2>
+<p class="sub">每个领域开头那句是判断，逐条列出的是有来源的事实。数据截至 2026 年 12 月 22 日。</p>
+<div id="doms"></div></section>
+
+<section class="band pan"><h2>这四次美国出手，中国都在 5 到 9 天内回应</h2>
+<p class="sub">我们挑了今年四组日期明确的来回，没有统计全部事件，所以不能当成规律。其中两组是报道直接写明的报复，另两组只是时间上紧跟，因果是推断。最后一组正在发生。</p>
+<div id="chain"></div></section>
+
+<section class="band"><h2>休战什么时候会守不住</h2>
+<p class="sub">把休战看成一场反复进行的博弈：每一轮，双方都可以守约，也可以抢先加码。只要一方足够看重未来，也足够怕全面对抗，它就会守约。</p>
+<div class="btns" id="pre"></div>
+<div class="two" id="game"></div>
+<div class="verdict"><p class="big" id="gv" aria-live="polite"></p><p id="gt"></p></div>
+<p class="s">算法：设抢先动手的好处为 g，全面对抗的损失为 L，看重未来的程度为 δ。对方一旦发现毁约就永久对抗，那么守约的条件是 δ ≥ g ÷ (g + L)。数值是示意性的主观设定，用来看清机制，不能当预测用。</p>
+</section>
+
+<section class="band pan"><h2>到 2027 年底，最可能的是休战不断续命</h2>
+<p class="sub">四种情景互斥，合计 100%。条上的两道竖线是我们给的不确定区间。这些概率是主观判断，还没有经过回测。</p>
+<div class="two" id="sc"></div>
+<p class="s" style="margin-top:16px">对照：Polymarket 上“2027 年底前中国入侵台湾”的价格约 8%（<a id="poly">来源</a>）。我们的军事危机情景范围更宽，却只给 7%，理由是低概率长期合约的价格通常偏高，而且今年台海军机架次比去年少近一半。如果你不认同这个理由，应该把它调高。</p>
+</section>
+
+<section class="band"><h2>接下来盯这几个日子</h2><ul class="cal" id="cal"></ul></section>
+
+<section class="band pan"><h2>七条留档预测，到期对答案</h2>
+<p class="sub">做出日期 2026 年 12 月 22 日。到期后按写明的规则判定，用 Brier 分数打分，不事后改口。</p>
+<table class="stack"><thead><tr><th>问题</th><th>概率（区间）</th><th>到期</th><th>判定规则</th></tr></thead><tbody id="fc"></tbody></table></section>
+
+<section class="band"><h2>这份分析怎么做的，哪里不可靠</h2>
+<div class="two"><div>
+<p><b>筹码分是判断，不是测量。</b>每张牌打三个分，各 0 到 5：打得疼（对方暴露多少）、躲不开（对方多久能绕过去）、用得起（自己付的代价小不小）。三者相乘后归一到 100。图上的长度是两国之差。</p>
+<p><b>我们测过它有多脆弱。</b>让每个打分随机上下浮动 1 分，重算两万次，图上的细线就是 90% 的结果范围。科技、金融、资源的方向稳定；军事、能源、经济、政治的方向不稳定，应读作“差不多”。</p></div><div>
+<p><b>事实来自公开报道和机构数据。</b>部分是二手转引，正式商用前需要逐条回到原始文件核对。SWIFT 份额是从图表里按位置读出的，只写了约数。</p>
+<p><b>已知的缺口。</b>对外军事数据没有用 SIPRI（未买许可）。中国军费只用官方数，实际支出通常被认为更高。中国的内部决策几乎无法观察，相关判断最弱。</p></div></div>
+<h3 style="margin:20px auto 10px">来源</h3><ol class="cols" id="src"></ol></section>
+<script>{
+const D=/*DATA*/null,$=i=>document.getElementById(i),S=D.sources,r=Math.round;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const link=k=>`<a class="src" href="${esc(S[k][1])}" title="${esc(S[k][0])}">来源</a>`;
+const ord=[...D.domains].sort((a,b)=>b.net-a.net),M=80,pos=v=>50-v/M*50;
+const firm=d=>d.pUS>.9||d.pUS<.1;
+const word=d=>!firm(d)?(Math.abs(d.net)<5?'势均力敌':'中国略强，不稳'):d.net>0?`美国 +${r(d.net)}`:`中国 +${r(-d.net)}`;
+$('tug').innerHTML=ord.map(d=>{const a=pos(Math.max(d.net,0)),b=pos(Math.min(d.net,0));
+return `<div class="row"><b>${d.name}</b><div class="track"><i style="left:${a}%;right:${100-b}%;background:var(--${d.net>0?'us':'cn'});opacity:${firm(d)?1:.5}"></i><i class="rng" style="left:${pos(d.hi)}%;right:${100-pos(d.lo)}%"></i></div><span>${word(d)}</span></div>`}).join('');
+$('note').textContent='长度是两国筹码分之差，由我们按统一规则打分。细线是打分上下浮动 1 分后的结果范围，跨过中线就说明方向不稳。数据截至 '+D.asof+'。';
+$('w').innerHTML=ord.map(d=>`<label for="w-${d.id}">${d.name}<input type="range" id="w-${d.id}" min="0" max="5" value="1"><output id="o-${d.id}">1</output></label>`).join('');
+const weigh=()=>{let t=0,n=0;for(const d of ord){const v=+$('w-'+d.id).value;$('o-'+d.id).value=v;t+=v*d.net;n+=v}
+const x=n?t/n:0,a=Math.abs(x);$('wv').textContent=!n?'至少保留一个领域':a<5?'大致打平':(x>0?'美国':'中国')+(a<15?'略占上风':'明显占上风');
+$('wt').textContent=n?`加权净值 ${a<.5?'0':(x>0?'美国 +':'中国 +')+a.toFixed(1)}。平均权重下，这个值在打分浮动时会落在${D.total.lo<0?'中国 +'+(-D.total.lo).toFixed(0):'美国 +'+D.total.lo.toFixed(0)}到美国 +${D.total.hi.toFixed(0)}之间，所以小于 10 的差距都不算数。`:''};
+$('w').oninput=weigh;$('wr').onclick=()=>{ord.forEach(d=>$('w-'+d.id).value=1);weigh()};weigh();
+$('doms').innerHTML=D.domains.map(d=>`<article class="dom"><div><h3>${d.name}</h3><p class="read">${esc(d.read)}</p><dl><dt class="us">美国的牌</dt><dd>${esc(d.usCard)}</dd><dt class="cn">中国的牌</dt><dd>${esc(d.cnCard)}</dd><dt>时间站在谁那边</dt><dd>${esc(d.drift)}：${esc(d.driftWhy)}</dd></dl></div><ul>${d.facts.map(f=>`<li>${esc(f[0])}${f[1].map(link).join('')}</li>`).join('')}</ul></article>`).join('');
+const md=s=>/^\d/.test(s)?s.replace('-',' 月 ')+' 日':s;
+$('chain').innerHTML=D.chain.map(c=>`<div class="ch"><p><time class="us">美国，${md(c.d1)}</time>${esc(c.us)}</p><div class="mid"><span class="big">${c.lag?c.lag+' 天':'进行中'}</span><small>${c.link==='事实'?'报道写明是报复':c.link==='推断'?'因果是推断':'等待回应'}</small></div><p><time class="cn">中国，${md(c.d2)}</time>${esc(c.cn)}${c.s.map(link).join('')}</p></div>`).join('');
+const P=[['g','抢先动手的好处',1,10],['l','全面对抗的损失',1,10],['d','看重未来的程度',0,100]];
+$('pre').innerHTML=D.presets.map((p,i)=>`<button data-i="${i}">${esc(p.name)}</button>`).join('');
+$('game').innerHTML=[['us','美国'],['cn','中国']].map(([k,n])=>`<div><h3 class="${k}">${n}</h3>${P.map(p=>`<label for="${k}-${p[0]}">${p[1]}<input type="range" id="${k}-${p[0]}" min="${p[2]}" max="${p[3]}"><output id="${k}-${p[0]}-v"></output></label>`).join('')}<p class="s" id="${k}-t"></p></div>`).join('');
+let cur=0;
+const play=()=>{const m={};for(const k of['us','cn']){const[g,l,d]=P.map(p=>{const v=+$(`${k}-${p[0]}`).value;$(`${k}-${p[0]}-v`).value=p[0]==='d'?v+'%':v;return v}),t=g/(g+l)*100;m[k]=d-t;$(k+'-t').textContent=`守约门槛 ${r(t)}%，现在 ${d}%，${d>=t?'余量 '+r(d-t):'差 '+r(t-d)} 个百分点。`}
+const w=Math.min(m.us,m.cn),who=m.us<0&&m.cn<0?'双方都':m.us<0?'美国':'中国';
+$('gv').textContent=w<0?`守不住：${who}有理由先加码`:w<18?'守得住，但很勉强':'守得住';
+$('gt').textContent=cur===null?'这是你自己设的参数。':D.presets[cur].why;
+$('pre').querySelectorAll('button').forEach((b,i)=>b.setAttribute('aria-pressed',i===cur))};
+const load=i=>{cur=i;for(const k of['us','cn'])P.forEach((p,j)=>$(`${k}-${p[0]}`).value=D.presets[i][k][j]);play()};
+$('pre').onclick=e=>{const b=e.target.closest('button');if(b)load(+b.dataset.i)};$('game').oninput=()=>{cur=null;play()};load(0);
+$('sc').innerHTML=D.scenarios.map(s=>`<div class="sc"><div class="big">${s.p}%</div><div><h3>${esc(s.name)}</h3><div class="bar"><i style="width:${s.p}%"></i><u style="left:${s.lo}%;width:${s.hi-s.lo}%"></u></div><p>${esc(s.def)}</p><p class="s">苗头：${esc(s.sign)}</p></div></div>`).join('');
+$('poly').href=S.poly[1];
+$('cal').innerHTML=D.calendar.map(c=>{const[y,m,d]=c[0].split('-').map(Number);return `<li><span class="big">${y===2026?'':y+' 年 '}${m} 月 ${d} 日</span>${esc(c[1])}${link(c[2])}</li>`}).join('');
+$('fc').innerHTML=D.forecasts.map(f=>`<tr><td>${esc(f.question)}</td><td>${f.p}%（${f.lo}–${f.hi}）</td><td>${f.resolve_by}</td><td>${esc(f.resolution_rule)}</td></tr>`).join('');
+$('src').innerHTML=Object.values(S).map(s=>`<li><a href="${esc(s[1])}">${esc(s[0])}</a></li>`).join('');
+}</script></body></html>
